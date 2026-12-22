@@ -396,7 +396,7 @@ export interface SpeechHealth {
 export async function transcribeAudio(
   audioBlob: Blob,
   filename = 'recording.webm',
-  opts: { hotwords?: string; language?: string } = {},
+  opts: { hotwords?: string; language?: string; signal?: AbortSignal } = {},
 ): Promise<TranscriptionResult> {
   if (isTauri()) {
     try {
@@ -418,6 +418,7 @@ export async function transcribeAudio(
   if (opts.hotwords) formData.append('hotwords', opts.hotwords);
   if (opts.language) formData.append('language', opts.language);
   const res = await apiFetch(`/v1/speech/transcribe`, {
+    signal: opts.signal,
     method: 'POST',
     body: formData,
   });
