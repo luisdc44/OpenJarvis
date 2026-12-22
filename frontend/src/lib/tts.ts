@@ -1,3 +1,4 @@
+import { useAppStore } from './store';
 import { create } from 'zustand';
 import { synthesizeSpeech, fetchTtsHealth } from './api';
 import { toSpeakableText } from './message-text';
@@ -20,6 +21,7 @@ interface TtsStore {
   errorId: string | null;
   /** null until the health probe has answered. */
   available: boolean | null;
+  voices?: string[];
   /** Last message spoken by autoplay, so a re-render never repeats it. */
   autoSpokenId: string | null;
   speak: (id: string, text: string) => Promise<void>;
@@ -86,7 +88,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     if (healthProbe) return healthProbe;
     healthProbe = fetchTtsHealth()
       .then((health) => {
-        set({ available: health.available });
+        set({ available: health.available, voices: health.voices });
         if (!health.available) healthProbe = null;
       })
       .catch(() => {
@@ -113,7 +115,10 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     controller = ac;
 
     try {
-      const blob = await synthesizeSpeech(trimmed, { signal: ac.signal });
+      const voices = get().voices;
+      const preferred = voices?.length ? useAppStore.getState().settings.replyVoice : undefined;
+      const voiceId = preferred && voices?.includes(preferred) ? preferred : voices?.[0];
+      const blob = await synthesizeSpeech(trimmed, { signal: ac.signal, voiceId });
       if (mine !== token) return;
 
       const url = URL.createObjectURL(blob);
@@ -165,6 +170,7 @@ export function __resetTtsForTests(): void {
     error: null,
     errorId: null,
     available: null,
+    voices: undefined,
     autoSpokenId: null,
   });
 }
