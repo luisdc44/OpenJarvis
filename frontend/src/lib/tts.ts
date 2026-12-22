@@ -1,4 +1,3 @@
-import { useAppStore } from './store';
 import { create } from 'zustand';
 import { synthesizeSpeech, fetchTtsHealth } from './api';
 import { toSpeakableText } from './message-text';
@@ -116,7 +115,10 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
 
     try {
       const voices = get().voices;
-      const preferred = voices?.length ? useAppStore.getState().settings.replyVoice : undefined;
+      const preferred = voices?.length
+        ? (await import('./store')).useAppStore.getState().settings.replyVoice
+        : undefined;
+      if (mine !== token) return;
       const voiceId = preferred && voices?.includes(preferred) ? preferred : voices?.[0];
       const blob = await synthesizeSpeech(trimmed, { signal: ac.signal, voiceId });
       if (mine !== token) return;
