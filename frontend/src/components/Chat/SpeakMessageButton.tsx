@@ -23,11 +23,10 @@ export function SpeakMessageButton({ messageId, content }: Props) {
   return (
     <>
       <button
-        onClick={() => (busy ? stop() : speak(messageId, content))}
-        className="p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+        onClick={() => (busy ? stop() : speak(messageId, content, 'tap'))}
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded cursor-pointer"
         style={{
           color: busy ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
-          opacity: busy ? 1 : undefined,
         }}
         title={
           messageError ||

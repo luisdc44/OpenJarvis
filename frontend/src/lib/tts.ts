@@ -23,7 +23,7 @@ interface TtsStore {
   voices?: string[];
   /** Last message spoken by autoplay, so a re-render never repeats it. */
   autoSpokenId: string | null;
-  speak: (id: string, text: string) => Promise<void>;
+  speak: (id: string, text: string, output?: AudioContext | 'tap') => Promise<void>;
   stop: () => void;
   ensureHealth: () => Promise<void>;
   markAutoSpoken: (id: string) => void;
@@ -32,6 +32,8 @@ interface TtsStore {
 // Playback handles are not render state -- keeping them out of the store avoids
 // re-rendering every subscriber when an audio element is swapped.
 let audio: HTMLAudioElement | null = null;
+let source: AudioBufferSourceNode | null = null;
+let ownedContext: AudioContext | null = null;
 let objectUrl: string | null = null;
 let controller: AbortController | null = null;
 let token = 0;
@@ -54,6 +56,15 @@ export function shouldAutoplayFinishedReply(
 }
 
 function teardown(): void {
+  if (source) {
+    source.onended = null;
+    source.disconnect();
+    source = null;
+  }
+  if (ownedContext) {
+    void ownedContext.close().catch(() => {});
+    ownedContext = null;
+  }
   if (audio) {
     // Detach first: clearing src re-runs the media load algorithm, which fails
     // on an empty source and dispatches an `error` event. With the handler
@@ -99,7 +110,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
 
   markAutoSpoken: (id: string) => set({ autoSpokenId: id }),
 
-  speak: async (id: string, text: string) => {
+  speak: async (id, text, output) => {
     const trimmed = toSpeakableText(text);
     if (!trimmed) return;
 
@@ -114,6 +125,15 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     controller = ac;
 
     try {
+      // Resume during the tap, before fetching audio. Conversation mode
+      // borrows the already running microphone context across turns.
+      let context = output === 'tap' ? undefined : output;
+      if (output === 'tap' && typeof AudioContext !== 'undefined') {
+        ownedContext = new AudioContext();
+        context = ownedContext;
+        await context.resume();
+        if (mine !== token) return;
+      }
       const voices = get().voices;
       const preferred = voices?.length
         ? (await import('./store')).useAppStore.getState().settings.replyVoice
@@ -122,6 +142,26 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
       const voiceId = preferred && voices?.includes(preferred) ? preferred : voices?.[0];
       const blob = await synthesizeSpeech(trimmed, { signal: ac.signal, voiceId });
       if (mine !== token) return;
+
+      if (context) {
+        const bytes = await blob.arrayBuffer();
+        if (mine !== token) return;
+        const buffer = await context.decodeAudioData(bytes);
+        if (mine !== token) return;
+        if (context.state !== 'running') throw new Error('Audio suspendido. Toca el altavoz.');
+        const node = context.createBufferSource();
+        source = node;
+        node.buffer = buffer;
+        node.connect(context.destination);
+        node.onended = () => {
+          if (mine !== token || source !== node) return;
+          teardown();
+          set({ state: 'idle', speakingId: null });
+        };
+        node.start();
+        set({ state: 'speaking', speakingId: id });
+        return;
+      }
 
       const url = URL.createObjectURL(blob);
       objectUrl = url;
