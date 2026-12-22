@@ -248,6 +248,7 @@ export function InputArea() {
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
     let audioMeta: { url: string } | undefined;
     let routedEngine: string | undefined;
+    let routedModel: string | undefined;
     const toolCalls: ToolCallInfo[] = [];
     const researchTraces: ResearchSearchTrace[] = [];
     const researchSourcesByRef = new Map<number, ResearchSource>();
@@ -454,7 +455,10 @@ export function InputArea() {
           try {
             const data = JSON.parse(sseEvent.data);
             const delta = data.choices?.[0]?.delta;
-            if (data.usage) usage = data.usage;
+            if (data.usage) {
+              usage = data.usage;
+              if (typeof data.model === 'string' && data.model) routedModel = data.model;
+            }
             if (data.complexity) complexity = data.complexity;
             audioMeta = audioFromCompletionChunk(data) ?? audioMeta;
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
@@ -510,7 +514,7 @@ export function InputArea() {
       });
       const telemetry: MessageTelemetry = {
         engine: engineLabel,
-        model_id: selectedModel,
+        model_id: routedModel ?? selectedModel,
         total_ms: totalMs,
         ttft_ms: ttftMs,
         tokens_per_sec: usage?.completion_tokens

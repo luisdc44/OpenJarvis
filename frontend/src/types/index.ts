@@ -45,6 +45,7 @@ export interface ToolCallInfo {
 }
 
 export interface TokenUsage {
+  estimated_text_usd?: number;
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;

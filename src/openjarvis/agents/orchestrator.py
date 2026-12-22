@@ -427,6 +427,9 @@ class OrchestratorAgent(ToolUsingAgent):
             system_prompt=self._system_prompt,
         )
 
+        from openjarvis.engine.adaptive import SOL
+
+        sol_replay: dict = {}
         # Get OpenAI-format tool definitions
         openai_tools = self._executor.get_openai_tools() if self._tools else []
 
@@ -443,6 +446,8 @@ class OrchestratorAgent(ToolUsingAgent):
 
             # Build generate kwargs
             gen_kwargs: dict[str, Any] = {}
+            if self._model == SOL:
+                gen_kwargs["_sol_replay"] = sol_replay
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 
