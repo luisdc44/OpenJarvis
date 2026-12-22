@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**JARVIS v2** — the `jarvis` persona now defines its manner with concrete writing
+choices and sample dialogues, and its dry humour also applies to business. The
+rules on honesty, authorization and memory are unchanged, but come first, and the
+prompt says that they win. `OPENJARVIS_PERSONA=jarvis@1` keeps the first
+personality. `OPENJARVIS_TEMPERATURE` sets the temperature without a config file,
+and the startup log says when persona notes are cut.
+
 **Persona profile** — `OPENJARVIS_PERSONA=jarvis` gives the assistant a permanent,
 versioned identity in every agent that uses the prompt builder. The owner's name,
 forms of address, languages, time zone and pronunciations come from environment

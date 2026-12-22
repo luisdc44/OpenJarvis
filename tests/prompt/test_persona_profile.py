@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -96,7 +97,12 @@ def test_custom_personality_cannot_remove_the_rules(profile, tmp_path, monkeypat
 
 @pytest.mark.parametrize(
     "requested, label",
-    [("jarvis", "jarvis v1"), ("JARVIS@1", "jarvis v1"), ("jarvis@99", "jarvis v1")],
+    [
+        ("jarvis", "jarvis v2"),
+        ("JARVIS@1", "jarvis v1"),
+        ("jarvis@2", "jarvis v2"),
+        ("jarvis@99", "jarvis v2"),
+    ],
 )
 def test_versions(monkeypatch, requested, label):
     monkeypatch.setenv("OPENJARVIS_PERSONA", requested)
@@ -124,3 +130,46 @@ def test_spoken_text(profile, monkeypatch):
     )
     monkeypatch.delenv("OPENJARVIS_PERSONA")
     assert persona.spoken_text("ACMEX") == "ACMEX"
+
+
+@pytest.mark.parametrize("version", ["1", "2"])
+def test_rules_come_first_and_win(profile, monkeypatch, version):
+    monkeypatch.setenv("OPENJARVIS_PERSONA", f"jarvis@{version}")
+    prompt = _builder().build()
+    order = [
+        prompt.index(text)
+        for text in (
+            "### Honesty",
+            "### Autonomy",
+            "### Memory",
+            "the rules win",
+            "## Identity",
+            "Prefers tables for figures.",
+        )
+    ]
+    assert order == sorted(order)
+
+
+def test_safety_rules_are_word_for_word_those_of_v1():
+    """Changing the manner must not change these by accident."""
+    digest = hashlib.sha256(persona._RULES.encode("utf-8")).hexdigest()
+    assert digest == "fd43e78f3b7e9cc9aa3b83066a3e83cf1ed64be8dde6dd25a18b361571800101"
+
+
+def test_examples_use_the_owners_form_of_address_only_for_the_owner(profile):
+    active = persona.active_persona()
+    owner = active.render(for_owner=True)
+    other = active.render(for_owner=False)
+    assert "Buenas, señora. Todo en orden" in owner
+    assert "Buenas. Todo en orden" in other
+    assert "{address}" not in owner + other
+    assert "señora" not in other and OWNER not in other
+
+
+def test_notes_status_reports_a_cut_without_the_content(monkeypatch):
+    monkeypatch.delenv("OPENJARVIS_PERSONA_NOTES", raising=False)
+    assert persona.notes_status() == "no notes"
+    monkeypatch.setenv("OPENJARVIS_PERSONA_NOTES", "x" * 2000)
+    assert persona.notes_status() == "notes: 2000 characters"
+    monkeypatch.setenv("OPENJARVIS_PERSONA_NOTES", "secret" * 400)
+    assert persona.notes_status() == "notes CUT to 2000 of 2400 characters"

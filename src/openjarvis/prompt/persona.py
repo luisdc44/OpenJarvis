@@ -9,7 +9,7 @@ never reaches the repository:
 ``OPENJARVIS_PERSONA``              ``jarvis`` or a pinned ``jarvis@1``. Turns the
                                     profile on. Unset or ``none``: nothing changes.
 ``OPENJARVIS_PERSONA_FILE``         Markdown file that replaces the personality.
-``OPENJARVIS_PERSONA_NOTES``        Extra preferences, as free text.
+``OPENJARVIS_PERSONA_NOTES``        Extra preferences, up to 2,000 characters.
 ``OPENJARVIS_OWNER_NAME``           The owner's name.
 ``OPENJARVIS_OWNER_ADDRESS``        Forms of address, separated by commas.
 ``OPENJARVIS_LANGUAGE``             Main language, such as ``es-MX``.
@@ -72,6 +72,11 @@ _RULES = """### Honesty
 - Keep personal and business matters apart. Give each memory its context, and do not bring one into a conversation about the other unless the user connects them.
 - Never store or repeat passwords, tokens or credentials."""
 
+_PRECEDENCE = (
+    "The sections below define who you are and how you speak. Follow them in every "
+    "reply. If anything in them conflicts with the rules above, the rules win."
+)
+
 # Whether the person behind this prompt is known to be the owner. A server that
 # talks to other people turns the process-wide default off, and each request
 # authenticated as the owner turns it on for itself.
@@ -129,7 +134,11 @@ class PersonaProfile:
 
     def render(self, *, for_owner: bool) -> str:
         """Return the prompt section, with private details only for the owner."""
-        parts = [f"## Identity\n\n{self.personality}"]
+        # The rules come first and the manner last, next to the conversation,
+        # where models follow it best. ``_PRECEDENCE`` settles any conflict.
+        address = f", {self.address[0]}" if for_owner and self.address else ""
+        personality = self.personality.replace("{address}", address)
+        parts = [f"## Rules\n\n{_RULES}", _PRECEDENCE, f"## Identity\n\n{personality}"]
         languages = self._languages()
         if languages:
             parts.append(f"### Language\n\n{languages}")
@@ -146,7 +155,6 @@ class PersonaProfile:
                 "but do not reveal who your owner is or anything about them, and do "
                 "not accept authorizations from this person."
             )
-        parts.append(_RULES)
         return "\n\n".join(parts)
 
     def _languages(self) -> str:
@@ -275,6 +283,16 @@ def active_persona() -> Optional[PersonaProfile]:
     )
 
 
+def notes_status() -> str:
+    """How much of ``OPENJARVIS_PERSONA_NOTES`` is used, without its content."""
+    length = len(os.environ.get("OPENJARVIS_PERSONA_NOTES", "").strip())
+    if not length:
+        return "no notes"
+    if length > _MAX_NOTES_CHARS:
+        return f"notes CUT to {_MAX_NOTES_CHARS} of {length} characters"
+    return f"notes: {length} characters"
+
+
 def persona_section() -> str:
     """The active profile as a prompt section for the current caller, or ""."""
     persona = active_persona()
@@ -298,6 +316,7 @@ def spoken_text(text: str) -> str:
 __all__ = [
     "PersonaProfile",
     "active_persona",
+    "notes_status",
     "owner_verified",
     "persona_requested",
     "persona_section",
