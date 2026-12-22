@@ -279,6 +279,7 @@ LOCAL_ACCESS_TOOLS = {
     "knowledge_sql",
     "memory_index",
     "memory_manage",
+    "memory_personal",
     "memory_retrieve",
     "memory_search",
     "memory_store",

@@ -100,9 +100,12 @@ disk:
       sizeGB: 1
 ```
 
-The mount path must equal `OPENJARVIS_HOME`. That directory holds the memory
-database and the agents, traces, telemetry, and credential files. Conversation
-history in the web UI is separate: it lives in each browser's local storage.
+`OPENJARVIS_HOME` must be the mount path or a directory below it, such as
+`/home/openjarvis/.openjarvis/data`. It holds the memory database
+(`memory.db`) and the agents, traces, telemetry, and credential files.
+Conversation history in the web UI is separate: it lives in each browser's
+local storage. The server does keep the text of each chat turn in `traces.db`;
+set `enabled = false` under `[traces]` in `config.toml` to stop that.
 
 Before relying on it:
 
@@ -110,7 +113,8 @@ Before relying on it:
   the service can write to the mounted disk: store a memory, restart the
   service, and search for it. A failure to open the memory database is not
   fatal, so the server starts and `/health` answers 200 without memory. The
-  startup log shows `Memory: active` when it opened.
+  startup log shows `Memory: active` and the database path when it opened, or
+  `Memory backend failed to open` and the reason.
 - **Expect a short outage on each deploy.** A service with a disk runs a single
   instance and Render stops it before starting the new one.
 - **Back up the databases yourself.** Render advises against recovering a

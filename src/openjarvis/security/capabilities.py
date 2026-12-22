@@ -284,6 +284,7 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "llm": [Capability.NETWORK_FETCH],
     "memory_index": [Capability.MEMORY_WRITE],
     "memory_manage": [Capability.MEMORY_READ, Capability.MEMORY_WRITE],
+    "memory_personal": [Capability.MEMORY_READ, Capability.MEMORY_WRITE],
     "memory_retrieve": [Capability.MEMORY_READ],
     "memory_search": [Capability.MEMORY_READ],
     "memory_store": [Capability.MEMORY_WRITE],

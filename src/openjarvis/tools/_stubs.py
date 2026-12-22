@@ -248,6 +248,13 @@ class ToolExecutor:
             with self._taint_lock:
                 self._session_taint = None
 
+    def swap_tool(self, tool: BaseTool) -> Optional[BaseTool]:
+        """Install *tool* under its name and return the one it replaces."""
+        name = tool.spec.name
+        previous = self._tools.get(name)
+        self._tools[name] = tool
+        return previous
+
     def execute(self, tool_call: ToolCall) -> ToolResult:
         """Parse arguments, dispatch to tool, measure latency, emit events."""
         tool = self._tools.get(tool_call.name)

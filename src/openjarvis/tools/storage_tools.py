@@ -11,6 +11,7 @@ from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.security.sensitive import find_sensitive
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 from openjarvis.tools.storage._stubs import MemoryBackend
 
@@ -58,6 +59,13 @@ class MemoryStoreTool(BaseTool):
             return ToolResult(
                 tool_name="memory_store",
                 content="No content provided.",
+                success=False,
+            )
+        category = find_sensitive(content)
+        if category:
+            return ToolResult(
+                tool_name="memory_store",
+                content=f"Not stored: it looks like sensitive data ({category}).",
                 success=False,
             )
         try:
