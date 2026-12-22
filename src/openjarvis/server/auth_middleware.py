@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 _WS_AUTH_PROTOCOL = "openjarvis.auth.v1"
 _WS_KEY_PROTOCOL_PREFIX = "openjarvis.key.b64url."
 
+# All that OPENJARVIS_INTEGRATION_API_KEY can reach.
+_INTEGRATION_PATHS = frozenset({"/v1/chat/completions", "/v1/models"})
+
 
 def _api_keys_match(presented: str, expected: str) -> bool:
     """Compare API keys as bytes so non-ASCII values do not raise ``TypeError``."""
@@ -37,6 +40,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, api_key: str = "") -> None:  # noqa: ANN001
         super().__init__(app)
         self._api_key = api_key or os.environ.get("OPENJARVIS_API_KEY", "")
+        # Optional second key for external integrations. It can only chat, and
+        # never reaches the owner's memories.
+        self._integration_key = os.environ.get("OPENJARVIS_INTEGRATION_API_KEY", "")
 
     async def dispatch(self, request: Request, call_next):  # noqa: ANN001
         # Browser CORS preflights never carry Authorization, and rejecting
@@ -54,6 +60,20 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     status_code=401,
                 )
             scheme, _, token = auth.partition(" ")
+            # Checked first, so reusing the owner's key by mistake loses access
+            # instead of granting it.
+            if (
+                self._integration_key
+                and scheme.lower() == "bearer"
+                and _api_keys_match(token, self._integration_key)
+            ):
+                if request.url.path not in _INTEGRATION_PATHS:
+                    return JSONResponse(
+                        {"detail": "The integration key cannot use this route"},
+                        status_code=403,
+                    )
+                request.state.principal = ""
+                return await call_next(request)
             # Constant-time comparison to avoid leaking the key via timing.
             if scheme.lower() != "bearer" or not _api_keys_match(token, self._api_key):
                 return JSONResponse(

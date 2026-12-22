@@ -366,7 +366,8 @@ chat while `agent.context_from_memory` is on.
 - **One owner per user.** Memories belong to the authenticated user of the
   request, never to a name the model or client supplies. The server has a single
   API key and therefore a single user: everyone who holds the key shares the
-  same memories. General searches, messaging channels, and scheduled agents
+  same memories. External services should use
+  `OPENJARVIS_INTEGRATION_API_KEY`, which has no access to them. General searches, messaging channels, and scheduled agents
   cannot read them.
 - **Limits.** 500 characters per memory and 200 memories per user.
 

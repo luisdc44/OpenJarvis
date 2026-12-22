@@ -34,6 +34,9 @@ def personal_memory_owner(request: Any) -> str:
     constant, not derived from the key, so memories survive a key rotation. A
     server that authenticates several users sets ``request.state.principal`` in
     its authentication middleware. Clients cannot set it.
+
+    An empty string means that the caller may not use anyone's memories. The
+    middleware sets it for the integration key.
     """
     return getattr(request.state, "principal", DEFAULT_OWNER)
 

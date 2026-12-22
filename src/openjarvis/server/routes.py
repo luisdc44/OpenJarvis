@@ -174,8 +174,11 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     from openjarvis.memory.personal import personal_memory_owner
 
     memory_owner = personal_memory_owner(request)
+    # An external integration (no owner) neither reads the owner's stored
+    # context nor feeds the automatic fact extraction.
     if (
         config is not None
+        and memory_owner
         and config.agent.context_from_memory
         and request_body.messages
     ):
@@ -310,6 +313,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 app_config=config,
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                remember=bool(memory_owner),
             )
         if use_server_agent:
             return await _handle_agent_stream(
@@ -331,6 +335,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             app_config=config,
             bus=getattr(request.app.state, "bus", None),
             memory_service=getattr(request.app.state, "memory_service", None),
+            remember=bool(memory_owner),
         )
 
     # Non-streaming: use agent if available, otherwise direct engine call.
@@ -377,13 +382,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         )
 
     # Hand the completed exchange to the background memory service.
-    _remember_exchange(
-        getattr(request.app.state, "memory_service", None),
-        query_text_for_complexity,
-        response,
-        bus=getattr(request.app.state, "bus", None),
-        source="server.chat",
-    )
+    if memory_owner:
+        _remember_exchange(
+            getattr(request.app.state, "memory_service", None),
+            query_text_for_complexity,
+            response,
+            bus=getattr(request.app.state, "bus", None),
+            source="server.chat",
+        )
     return response
 
 
@@ -948,13 +954,14 @@ async def _handle_agent_stream(
             finish_data["audio"] = audio_meta.model_dump()
         yield f"data: {_json.dumps(finish_data)}\n\n"
 
-        _record_completed_exchange(
-            memory_service,
-            query_text,
-            content,
-            bus=bus,
-            source="server.chat.stream",
-        )
+        if memory_owner:
+            _record_completed_exchange(
+                memory_service,
+                query_text,
+                content,
+                bus=bus,
+                source="server.chat.stream",
+            )
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
@@ -973,6 +980,7 @@ async def _handle_stream_tools(
     app_config=None,
     bus=None,
     memory_service=None,
+    remember: bool = True,
 ):
     """Stream a raw OpenAI-compat function-calling response via SSE.
 
@@ -1077,7 +1085,7 @@ async def _handle_stream_tools(
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
         yield f"data: {_json.dumps(finish_dict)}\n\n"
-        if full_content:
+        if full_content and remember:
             _record_completed_exchange(
                 memory_service,
                 query_text,
@@ -1104,6 +1112,7 @@ async def _handle_stream(
     app_config=None,
     bus=None,
     memory_service=None,
+    remember: bool = True,
 ):
     """Stream response using SSE format.
 
@@ -1246,7 +1255,7 @@ async def _handle_stream(
                 ended_at=time.time(),
             )
 
-        if full_content:
+        if full_content and remember:
             _record_completed_exchange(
                 memory_service,
                 query_text,

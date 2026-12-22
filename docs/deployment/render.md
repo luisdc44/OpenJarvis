@@ -104,8 +104,23 @@ disk:
 `/home/openjarvis/.openjarvis/data`. It holds the memory database
 (`memory.db`) and the agents, traces, telemetry, and credential files.
 Conversation history in the web UI is separate: it lives in each browser's
-local storage. The server does keep the text of each chat turn in `traces.db`;
-set `enabled = false` under `[traces]` in `config.toml` to stop that.
+local storage.
+
+By default the server also keeps the text of each chat turn in `traces.db`. Set
+the environment variable `OPENJARVIS_STORE_CONVERSATIONS=false`, or `enabled =
+false` under `[traces]` in `config.toml`, to stop that. Personal memories keep
+working. Features that learn from past chats have no new data, traces already
+written stay until you delete them, and messaging channels still keep the recent
+history of each chat in `sessions.db`.
+
+## Keys for external integrations
+
+Whoever holds `OPENJARVIS_API_KEY` is the owner and can use the owner's personal
+memories. Give an external service that calls the API its own key instead: set
+`OPENJARVIS_INTEGRATION_API_KEY` to a different secret. That key can only call
+`/v1/chat/completions` and `/v1/models`. Its requests get no stored context, and
+its attempts to use personal memory fail. Messaging channels configured in
+OpenJarvis have no access to personal memory either.
 
 Before relying on it:
 

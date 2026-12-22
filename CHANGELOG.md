@@ -15,6 +15,9 @@ the `memory_personal` tool, so users can save, recall, update and delete facts i
 natural language. Before, the agent had no memory tool and could only read
 indexed documents. Writes need an explicit request, are read back before they are
 confirmed, and refuse passwords, tokens, bank data and identity numbers.
+`OPENJARVIS_INTEGRATION_API_KEY` gives external services a key that can chat but
+not reach those memories, and `OPENJARVIS_STORE_CONVERSATIONS=false` stops the
+server from keeping chat text without turning memory off.
 
 **Apple Foundation Models (AFM 3)** — a new in-process `afm` engine drives
 Apple's `apple-fm-sdk` directly, with no HTTP hop and no second process whose
