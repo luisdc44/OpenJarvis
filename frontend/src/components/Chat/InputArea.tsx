@@ -3,6 +3,8 @@ import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
+import { replyVoiceCommand } from '../../lib/voice-command';
+import { useTtsStore } from '../../lib/tts';
 import { fetchSavings } from '../../lib/api';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
@@ -175,6 +177,20 @@ export function InputArea() {
   const sendMessage = useCallback(async () => {
     const content = input.trim();
     if (!content || streamState.isStreaming) return;
+    const voice = replyVoiceCommand(content);
+    if (voice) {
+      const tts = useTtsStore.getState();
+      await tts.ensureHealth();
+      if (!useTtsStore.getState().voices?.includes(voice)) {
+        toast.error('Esa voz no está configurada.');
+        return;
+      }
+      tts.stop();
+      useAppStore.getState().updateSettings({ replyVoice: voice });
+      setInput(prev => prev.trim() === content ? '' : prev);
+      toast.success(voice === 'jarvis' ? 'Voz: JARVIS' : 'Voz: Daniela');
+      return;
+    }
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
       return;

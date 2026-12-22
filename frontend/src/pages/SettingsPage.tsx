@@ -18,6 +18,7 @@ import {
   Brain,
   RefreshCw,
 } from 'lucide-react';
+import { useTtsStore } from '../lib/tts';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -294,7 +295,7 @@ export function SettingsPage() {
   const serverInfo = useAppStore((s) => s.serverInfo);
   const [healthy, setHealthy] = useState<boolean | null>(null);
   const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
-  const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
+  const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voices?: string[]; voice_id?: string } | null>(null);
   const [saved, setSaved] = useState(false);
 
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
@@ -861,6 +862,23 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            {!!ttsBackend?.voices?.length && (
+              <SettingRow label="Voz de respuesta" description="ElevenLabs recibe el texto al reproducirlo y consume créditos. Máximo 1500 caracteres.">
+                <select
+                  aria-label="Voz de respuesta"
+                  value={ttsBackend.voices.includes(settings.replyVoice ?? '') ? settings.replyVoice : ttsBackend.voices[0]}
+                  onChange={(event) => {
+                    useTtsStore.getState().stop();
+                    updateSettings({ replyVoice: event.target.value });
+                    showSaved();
+                  }}
+                >
+                  {ttsBackend.voices.map(name => (
+                    <option key={name} value={name}>{name === 'jarvis' ? 'JARVIS' : 'Daniela'}</option>
+                  ))}
+                </select>
+              </SettingRow>
+            )}
             <SettingRow label="Voice" description="Backend and voice used for spoken replies">
               <div className="flex items-center gap-2">
                 <span

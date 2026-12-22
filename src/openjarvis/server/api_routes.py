@@ -6,6 +6,8 @@ import asyncio
 import inspect
 import json
 import logging
+import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1167,9 +1169,35 @@ def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:
     return voice_id, speed
 
 
+def _profiles_enabled() -> bool:
+    return bool(
+        os.getenv("OPENJARVIS_VOICE_JARVIS") or os.getenv("OPENJARVIS_VOICE_DANIELA")
+    )
+
+
+def _reply_voices() -> dict[str, str]:
+    """Only expose aliases to clients; never accept arbitrary provider IDs."""
+    return {
+        alias: value
+        for alias in ("jarvis", "daniela")
+        if re.fullmatch(
+            r"[a-zA-Z0-9]{20}",
+            value := os.getenv(f"OPENJARVIS_VOICE_{alias.upper()}", "").strip(),
+        )
+    }
+
+
+def _reply_profiles(request: Request) -> dict[str, str]:
+    if not os.getenv("ELEVENLABS_API_KEY", "").strip():
+        return {}
+    if not getattr(request.app.state, "api_key", ""):
+        return {}
+    return _reply_voices()
+
+
 @speech_router.post("/synthesize")
 async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
-    """Synthesize text to speech and return the audio as WAV."""
+    """Return MP3 for named profiles and WAV for legacy backends."""
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'text'")
@@ -1179,13 +1207,40 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
             detail=f"Text exceeds {_MAX_TTS_CHARS} characters",
         )
 
+    from openjarvis.prompt.persona import spoken_text
+
+    if _profiles_enabled():
+        profiles = _reply_profiles(request)
+        alias = body.voice_id or next(iter(profiles), "")
+        if alias not in profiles:
+            raise HTTPException(status_code=400, detail="Voice unavailable")
+        spoken = spoken_text(text)
+        if len(spoken) > 1500:
+            raise HTTPException(status_code=413, detail="Voice limit: 1500 characters")
+        from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+        try:
+            audio = await asyncio.to_thread(
+                ElevenLabsTTSBackend().synthesize,
+                spoken,
+                voice_id=profiles[alias],
+                output_format="mp3",
+            )
+        except Exception:
+            raise HTTPException(
+                status_code=502, detail="Voice synthesis failed"
+            ) from None
+        return Response(
+            content=audio.audio,
+            media_type="audio/mpeg",
+            headers={"Cache-Control": "no-store", "X-Voice-Id": alias},
+        )
+
     backend = await _resolve_tts_backend(request)
     if backend is None:
         raise HTTPException(
             status_code=501, detail="No text-to-speech backend available"
         )
-
-    from openjarvis.prompt.persona import spoken_text
 
     voice_id, speed = _tts_voice_and_speed(request, backend)
     if body.voice_id:
@@ -1218,6 +1273,14 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
 @speech_router.get("/tts/health")
 async def tts_health(request: Request):
     """Report whether voice output is available, and with which voice."""
+    if _profiles_enabled():
+        profiles = _reply_profiles(request)
+        return {
+            "available": bool(profiles),
+            "backend": "elevenlabs",
+            "voices": list(profiles),
+        }
+
     backend = await _resolve_tts_backend(request)
     if backend is None:
         return {"available": False, "reason": "No text-to-speech backend available"}

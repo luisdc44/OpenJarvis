@@ -435,6 +435,7 @@ export async function transcribeAudio(
 }
 
 export interface TtsHealth {
+  voices?: string[];
   available: boolean;
   backend?: string;
   voice_id?: string;

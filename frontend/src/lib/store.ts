@@ -108,6 +108,7 @@ interface Settings {
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
+  replyVoice?: string;
   // IANA time zone for dates in answers; '' = this device's zone.
   timeZone: string;
 }
