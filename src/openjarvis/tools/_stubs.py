@@ -15,7 +15,7 @@ import queue
 import threading
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional
 
 from openjarvis.core.events import EventBus, EventType
@@ -224,6 +224,8 @@ class ToolExecutor:
         except Exception:
             self._session_taint = None
         self._taint_lock = threading.Lock()
+        # The chat turn whose owner can authorize sensitive actions, if any.
+        self.authorization: Optional[Any] = None
         # Scan untrusted (non-local) tool output for prompt-injection before it
         # is handed back to the model. Off unless the scanner imports cleanly.
         try:
@@ -256,6 +258,45 @@ class ToolExecutor:
         return previous
 
     def execute(self, tool_call: ToolCall) -> ToolResult:
+        """Run *tool_call*, using the owner's authorization when they gave one."""
+        session = self.authorization
+        action = (
+            session.claim(tool_call.name, tool_call.arguments)
+            if session is not None
+            else None
+        )
+        if action is None:
+            return self._execute(tool_call)
+        # What the owner saw is what runs, whatever the model sent this time.
+        approved = replace(tool_call, arguments=action.arguments)
+        result = self._execute(approved, authorized=True)
+        session.record(action, result.success)
+        return result
+
+    def _authorization_denial(
+        self, tool: BaseTool, params: Dict[str, Any]
+    ) -> Optional[str]:
+        """Return why *tool* may not run yet, or ``None`` when it may."""
+        from openjarvis.security import authorization
+
+        if not authorization.authorization_enforced():
+            return None
+        if not authorization.needs_authorization(tool, params):
+            return None
+        name = tool.spec.name
+        if authorization.asks_a_person(self._interactive, self._confirm_callback):
+            if tool.spec.requires_confirmation:
+                return None  # the check before this one already asked
+            if self._confirm_callback(
+                f"Allow execution of tool '{name}' with args {params}?"
+            ):
+                return None
+            return f"Tool '{name}' execution denied by user."
+        if self.authorization is not None:
+            return self.authorization.request(name, params)
+        return authorization.REFUSED.format(name=name)
+
+    def _execute(self, tool_call: ToolCall, *, authorized: bool = False) -> ToolResult:
         """Parse arguments, dispatch to tool, measure latency, emit events."""
         tool = self._tools.get(tool_call.name)
         if tool is None:
@@ -423,6 +464,11 @@ class ToolExecutor:
                     content=f"Tool '{tool_call.name}' execution denied by user.",
                     success=False,
                 )
+
+        # Actions that reach other people, money or important files.
+        denial = None if authorized else self._authorization_denial(tool, params)
+        if denial is not None:
+            return ToolResult(tool_name=tool_call.name, content=denial, success=False)
 
         # Emit start event. ``agent`` carries the managed-agent UUID so the
         # AgentExecutor's trace subscriber (which filters by agent_id) can

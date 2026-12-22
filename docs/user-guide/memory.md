@@ -377,6 +377,12 @@ The tool needs the `sqlite` backend and an agent that calls tools, such as
 
 ---
 
+A memory can carry a context, `personal` or `business`, which the assistant
+chooses from what you say. It shows in the list and in later prompts, so that
+private and work matters stay apart. Memories saved before contexts existed have
+none and keep working. The context organizes memories; it is not an access
+control.
+
 ## CLI Usage
 
 ```bash

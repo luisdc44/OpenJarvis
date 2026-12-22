@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Persona profile** — `OPENJARVIS_PERSONA=jarvis` gives the assistant a permanent,
+versioned identity in every agent that uses the prompt builder. The owner's name,
+forms of address, languages, time zone and pronunciations come from environment
+variables and are sent only in requests authenticated as the owner. While it is
+on, tools that send, publish, write, run code or come from MCP servers wait for
+the owner's one-time authorization, checked by the tool executor. Memories can
+carry a `personal` or `business` context. Without the variable, nothing changes.
+
 **Personal memory in the served chat** — `jarvis serve` now gives its chat agent
 the `memory_personal` tool, so users can save, recall, update and delete facts in
 natural language. Before, the agent had no memory tool and could only read

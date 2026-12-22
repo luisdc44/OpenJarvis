@@ -113,6 +113,29 @@ working. Features that learn from past chats have no new data, traces already
 written stay until you delete them, and messaging channels still keep the recent
 history of each chat in `sessions.db`.
 
+## Give the assistant its identity
+
+The [persona profile](../user-guide/persona.md) is off until you set it. In the
+service's **Environment** page, add the variables you want. Names and other
+private details belong there, not in `render.yaml`:
+
+```text
+OPENJARVIS_PERSONA=jarvis
+OPENJARVIS_OWNER_NAME=<your name>
+OPENJARVIS_OWNER_ADDRESS=<form>, <another form>
+OPENJARVIS_LANGUAGE=es-MX
+OPENJARVIS_SECOND_LANGUAGE=en
+OPENJARVIS_TIMEZONE=America/Mexico_City
+OPENJARVIS_PRONUNCIATIONS=<WRITTEN>=<Spoken>
+```
+
+Deploy a version that includes the feature, then look for `Persona: jarvis v1`
+in the startup log. Removing `OPENJARVIS_PERSONA` turns it off. The profile
+writes nothing to the disk and does not touch `memory.db`.
+
+It also makes sensitive tools wait for your authorization, and refuses them in
+scheduled tasks and managed agents. Check that none of yours depends on one.
+
 ## Keys for external integrations
 
 Whoever holds `OPENJARVIS_API_KEY` is the owner and can use the owner's personal

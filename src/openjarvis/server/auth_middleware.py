@@ -11,6 +11,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from openjarvis.prompt.persona import set_owner_verified
+
 logger = logging.getLogger(__name__)
 
 _WS_AUTH_PROTOCOL = "openjarvis.auth.v1"
@@ -73,6 +75,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         status_code=403,
                     )
                 request.state.principal = ""
+                set_owner_verified(False)
                 return await call_next(request)
             # Constant-time comparison to avoid leaking the key via timing.
             if scheme.lower() != "bearer" or not _api_keys_match(token, self._api_key):
@@ -80,6 +83,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     {"detail": "Invalid API key"},
                     status_code=401,
                 )
+            set_owner_verified(True)
         return await call_next(request)
 
     @staticmethod

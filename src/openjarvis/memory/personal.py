@@ -24,6 +24,8 @@ from openjarvis.tools.storage.sqlite import PERSONAL_SOURCE_PREFIX, SQLiteMemory
 DEFAULT_OWNER = "default"
 
 MAX_MEMORY_CHARS = 500
+# "" is a memory without context, like those saved before contexts existed.
+CONTEXTS = ("", "personal", "business")
 MAX_MEMORIES_PER_OWNER = 200
 
 
@@ -53,6 +55,11 @@ class PersonalMemory:
     text: str
     created_at: float
     updated_at: float
+    context: str = ""
+
+    def describe(self) -> str:
+        """The text, marked with its context when it has one."""
+        return f"({self.context}) {self.text}" if self.context else self.text
 
 
 def _words(text: str) -> set[str]:
@@ -95,6 +102,7 @@ class PersonalMemoryStore:
                     text=row.content,
                     created_at=created,
                     updated_at=float(row.metadata.get("updated_at") or created),
+                    context=str(row.metadata.get("context") or ""),
                 )
             )
         return sorted(memories, key=lambda memory: memory.created_at)
@@ -118,7 +126,7 @@ class PersonalMemoryStore:
         memories = sorted(self.list(owner), key=lambda memory: memory.id in matching)
         return [
             Fact(
-                text=memory.text,
+                text=memory.describe(),
                 source="personal",
                 created_at=memory.created_at,
                 trust=TRUST_TRUSTED,
@@ -149,28 +157,51 @@ class PersonalMemoryStore:
 
     # -- write --------------------------------------------------------------
 
-    def save(self, owner: str, text: str) -> PersonalMemory:
+    def save(self, owner: str, text: str, context: str = "") -> PersonalMemory:
         """Store *text*, or return the existing memory that already says it."""
         text = self._validated(text)
+        self._check_context(context)
         with self._lock:
             memories = self.list(owner)
             for memory in memories:
                 if fold(memory.text) == fold(text):
-                    return memory
+                    if context in ("", memory.context):
+                        return memory
+                    return self._write(
+                        owner,
+                        memory.id,
+                        memory.text,
+                        memory.created_at,
+                        time.time(),
+                        context,
+                    )
             if len(memories) >= MAX_MEMORIES_PER_OWNER:
                 raise PersonalMemoryError(
                     f"The limit of {MAX_MEMORIES_PER_OWNER} memories is reached. "
                     "Delete some first."
                 )
             now = time.time()
-            return self._write(owner, uuid.uuid4().hex[:8], text, now, now)
+            return self._write(owner, uuid.uuid4().hex[:8], text, now, now, context)
 
-    def update(self, owner: str, target: str, text: str) -> PersonalMemory:
-        """Replace the text of the memory *target* names."""
+    def update(
+        self, owner: str, target: str, text: str, context: str = ""
+    ) -> PersonalMemory:
+        """Replace the text of the memory *target* names.
+
+        It keeps its context unless *context* gives another one.
+        """
         text = self._validated(text)
+        self._check_context(context)
         with self._lock:
             memory = self.resolve(owner, target)
-            return self._write(owner, memory.id, text, memory.created_at, time.time())
+            return self._write(
+                owner,
+                memory.id,
+                text,
+                memory.created_at,
+                time.time(),
+                context or memory.context,
+            )
 
     def delete(self, owner: str, target: str) -> PersonalMemory:
         """Delete the memory *target* names and return what it said."""
@@ -186,6 +217,11 @@ class PersonalMemoryStore:
             for memory in memories:
                 self._remove(owner, memory.id)
             return len(memories)
+
+    @staticmethod
+    def _check_context(context: str) -> None:
+        if context not in CONTEXTS:
+            raise PersonalMemoryError("The context must be 'personal' or 'business'.")
 
     def _validated(self, text: str) -> str:
         text = " ".join((text or "").split())
@@ -212,17 +248,26 @@ class PersonalMemoryStore:
         return next((m for m in self.list(owner) if m.id == memory_id), None)
 
     def _write(
-        self, owner: str, memory_id: str, text: str, created_at: float, now: float
+        self,
+        owner: str,
+        memory_id: str,
+        text: str,
+        created_at: float,
+        now: float,
+        context: str,
     ) -> PersonalMemory:
+        metadata: dict[str, Any] = {"created_at": created_at, "updated_at": now}
+        if context:
+            metadata["context"] = context
         self._backend.replace_source(
             self._source(owner, memory_id),
-            [(text, {"created_at": created_at, "updated_at": now})],
+            [(text, metadata)],
             allow_personal=True,
         )
         # Success is reported from what the database returns, not from the
         # absence of an exception.
         stored = self._find(owner, memory_id)
-        if stored is None or stored.text != text:
+        if stored is None or (stored.text, stored.context) != (text, context):
             raise PersonalMemoryError("The database did not keep the memory.")
         return stored
 
@@ -235,6 +280,7 @@ class PersonalMemoryStore:
 
 
 __all__ = [
+    "CONTEXTS",
     "DEFAULT_OWNER",
     "MAX_MEMORIES_PER_OWNER",
     "MAX_MEMORY_CHARS",

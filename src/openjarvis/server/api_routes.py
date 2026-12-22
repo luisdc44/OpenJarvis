@@ -1185,6 +1185,8 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
             status_code=501, detail="No text-to-speech backend available"
         )
 
+    from openjarvis.prompt.persona import spoken_text
+
     voice_id, speed = _tts_voice_and_speed(request, backend)
     if body.voice_id:
         voice_id = body.voice_id
@@ -1194,7 +1196,7 @@ async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
     try:
         result = await asyncio.to_thread(
             backend.synthesize,
-            text,
+            spoken_text(text),
             voice_id=voice_id,
             speed=speed,
             output_format="wav",
