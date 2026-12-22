@@ -8,6 +8,7 @@ from typing import Any
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.security.sensitive import find_sensitive
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 
@@ -57,6 +58,14 @@ class MemoryManageTool(BaseTool):
         action = params.get("action", "read")
         entry = params.get("entry", "")
         new_entry = params.get("new_entry", "")
+        written = {"add": entry, "update": new_entry}.get(action, "")
+        category = find_sensitive(written)
+        if category:
+            return ToolResult(
+                tool_name=self.spec.name,
+                success=False,
+                content=f"Not stored: it looks like sensitive data ({category}).",
+            )
         if action == "read":
             return self._read()
         elif action == "add":

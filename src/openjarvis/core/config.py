@@ -2076,6 +2076,17 @@ def _parse_mining_section(data: dict) -> Optional["MiningConfig"]:
     )
 
 
+def _conversation_storage_allowed() -> bool:
+    """Whether ``OPENJARVIS_STORE_CONVERSATIONS`` lets traces keep chat text.
+
+    Hosted deployments often have no config file to edit. The variable can only
+    turn storage off, and a value it does not recognize does so too: a typo must
+    not leave conversations on disk.
+    """
+    value = os.environ.get("OPENJARVIS_STORE_CONVERSATIONS", "").strip().lower()
+    return value in ("", "1", "true", "yes", "on")
+
+
 @functools.lru_cache(maxsize=1)
 def load_config(path: Optional[Path] = None) -> JarvisConfig:
     """Detect hardware, build defaults, overlay TOML overrides.
@@ -2169,6 +2180,9 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
     # Apply profile even without a config file (in case defaults set one)
     if not config_path.exists() and cfg.security.profile:
         apply_security_profile(cfg.security, cfg.server)
+
+    if not _conversation_storage_allowed():
+        cfg.traces.enabled = False
 
     return cfg
 

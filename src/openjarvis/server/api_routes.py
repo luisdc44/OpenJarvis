@@ -241,6 +241,15 @@ def memory_store(req: MemoryStoreRequest, request: Request):
         # Memory is intentionally disabled; report it honestly instead of a
         # 200 that silently discards the write (#502).
         raise HTTPException(status_code=503, detail="Memory is not configured")
+    from openjarvis.security.sensitive import find_sensitive
+
+    metadata_text = json.dumps(req.metadata or {}, ensure_ascii=False)
+    category = find_sensitive(f"{req.content}\n{metadata_text}")
+    if category:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Not stored: it looks like sensitive data ({category}).",
+        )
     try:
         backend.store(req.content, metadata=req.metadata or {})
         return {"status": "stored"}
@@ -264,7 +273,19 @@ def memory_search(req: MemorySearchRequest, request: Request):
             }
             for r in results
         ]
-        return {"results": items}
+        from openjarvis.memory.personal import (
+            PersonalMemoryStore,
+            personal_memory_owner,
+        )
+
+        if PersonalMemoryStore.supports(backend):
+            owner = personal_memory_owner(request)
+            personal = PersonalMemoryStore(backend).search(owner, req.query, req.top_k)
+            items = [
+                {"content": m.text, "score": 1.0, "metadata": {"personal_id": m.id}}
+                for m in personal
+            ] + items
+        return {"results": items[: req.top_k]}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

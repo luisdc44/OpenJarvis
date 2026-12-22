@@ -15,6 +15,16 @@ from openjarvis.tools.storage._stubs import (
     RetrievalResult,
 )
 
+# Rows whose source starts with this are one user's personal memories. Generic
+# searches never return them and generic writes cannot forge them; see
+# ``openjarvis.memory.personal``.
+PERSONAL_SOURCE_PREFIX = "personal-memory:"
+
+
+def _reject_personal_source(source: str) -> None:
+    if source.startswith(PERSONAL_SOURCE_PREFIX):
+        raise ValueError(f"The source prefix {PERSONAL_SOURCE_PREFIX!r} is reserved.")
+
 
 def _check_fts5(conn: sqlite3.Connection) -> bool:
     """Return True if the SQLite build includes FTS5."""
@@ -82,6 +92,7 @@ class SQLiteMemory(MemoryBackend):
         metadata: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Persist *content* and return a unique document id."""
+        _reject_personal_source(source)
         meta_json = json.dumps(metadata) if metadata else None
         doc_id = self._rust_impl.store(content, source, meta_json)
         bus = get_event_bus()
@@ -99,8 +110,12 @@ class SQLiteMemory(MemoryBackend):
         self,
         source: str,
         documents: List[tuple[str, Optional[Dict[str, Any]]]],
+        *,
+        allow_personal: bool = False,
     ) -> List[str]:
         """Atomically replace all documents associated with *source*."""
+        if not allow_personal:
+            _reject_personal_source(source)
         payload = [
             (content, json.dumps(metadata) if metadata else None)
             for content, metadata in documents
@@ -131,9 +146,19 @@ class SQLiteMemory(MemoryBackend):
 
         from openjarvis._rust_bridge import retrieval_results_from_json
 
-        results = retrieval_results_from_json(
-            self._rust_impl.retrieve(query, top_k),
-        )
+        limit = top_k
+        while True:
+            found = retrieval_results_from_json(self._rust_impl.retrieve(query, limit))
+            results = [
+                r for r in found if not r.source.startswith(PERSONAL_SOURCE_PREFIX)
+            ]
+            # Personal memories may have taken places that documents deserve.
+            if len(results) == len(found) or len(found) < limit:
+                break
+            if len(results) >= top_k:
+                break
+            limit *= 2
+        results = results[:top_k]
         bus = get_event_bus()
         bus.publish(
             EventType.MEMORY_RETRIEVE,
@@ -144,6 +169,27 @@ class SQLiteMemory(MemoryBackend):
             },
         )
         return results
+
+    @property
+    def is_persistent(self) -> bool:
+        """Whether the database is a file, rather than ``:memory:``."""
+        return self._db_path != ":memory:"
+
+    def list_personal(self, owner_token: str) -> List[RetrievalResult]:
+        """Return every personal memory whose source names *owner_token*.
+
+        The full-text index covers ``source``, so the token finds the rows. A
+        second connection from Python's ``sqlite3`` would be simpler but unsafe:
+        that is another copy of SQLite in the same process, and closing it
+        releases the POSIX locks the native backend holds on the file.
+        """
+        from openjarvis._rust_bridge import retrieval_results_from_json
+
+        found = retrieval_results_from_json(
+            self._rust_impl.retrieve(owner_token, max(1, self.count()))
+        )
+        prefix = f"{PERSONAL_SOURCE_PREFIX}{owner_token}:"
+        return [r for r in found if r.source.startswith(prefix)]
 
     def delete(self, doc_id: str) -> bool:
         """Delete a document by id — always via Rust backend."""
@@ -162,4 +208,4 @@ class SQLiteMemory(MemoryBackend):
         pass
 
 
-__all__ = ["SQLiteMemory"]
+__all__ = ["PERSONAL_SOURCE_PREFIX", "SQLiteMemory"]

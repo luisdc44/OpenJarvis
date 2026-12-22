@@ -27,6 +27,7 @@ from openjarvis.intelligence import (
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TOOLS = frozenset({"think", "calculator", "web_search"})
+_PERSONAL_MEMORY_TOOL = "memory_personal"
 
 
 def _resolve_server_cors_origins(configured: object) -> list[str]:
@@ -103,7 +104,9 @@ def _build_serve_tools(
 
     tools = []
     for name in ToolRegistry.keys():
-        if name not in allowed:
+        # Personal memory belongs to an authenticated chat user. Channels and
+        # scheduled agents share this list and have none.
+        if name not in allowed or name == _PERSONAL_MEMORY_TOOL:
             continue
         tool_cls = ToolRegistry.get(name)
         if isinstance(tool_cls, type) and issubclass(tool_cls, BaseTool):
@@ -130,6 +133,23 @@ def _build_serve_tools(
                 existing.add(t.spec.name)
 
     return tools
+
+
+def _personal_memory_tools(config: object, memory_backend: object) -> list:
+    """Return the personal-memory tool for the HTTP chat agent, if usable.
+
+    It is part of the server's default tools. An explicit tool selection is
+    respected: then it must be named there.
+    """
+    from openjarvis.memory.personal import PersonalMemoryStore
+    from openjarvis.tools.memory_personal import MemoryPersonalTool
+
+    allowed, configured = _resolve_allowed_tools(config)
+    if configured and _PERSONAL_MEMORY_TOOL not in allowed:
+        return []
+    if not PersonalMemoryStore.supports(memory_backend):
+        return []
+    return [MemoryPersonalTool(memory_backend)]
 
 
 def _unique_model_ids(model_ids: list[str]) -> list[str]:
@@ -391,9 +411,10 @@ def serve(
                 mem_key,
                 db_path=config.memory.db_path,
             )
-            console.print("  Memory:    [cyan]active[/cyan]")
+            db_path = getattr(memory_backend, "_db_path", "")
+            console.print(f"  Memory:    [cyan]active[/cyan] {db_path}")
     except Exception as exc:
-        logger.debug("Memory backend init failed: %s", exc)
+        console.print(f"[yellow]Memory backend failed to open: {exc}[/yellow]")
 
     # Resolve agent
     agent = None
@@ -438,8 +459,9 @@ def serve(
                         managed_mcp_tools=managed_mcp_tools,
                     )
 
-                    if tools:
-                        agent_kwargs["tools"] = tools
+                    agent_tools = tools + _personal_memory_tools(config, memory_backend)
+                    if agent_tools:
+                        agent_kwargs["tools"] = agent_tools
                     # Reuse these for the scheduler's ToolExecutor (#263).
                     resolved_tools = tools
 

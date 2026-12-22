@@ -334,6 +334,49 @@ Use it to inform your response, citing sources where applicable:
 
 ---
 
+## Personal Memories in the Chat
+
+`jarvis serve` gives its chat agent the `memory_personal` tool. Users ask in
+their own words, in any language the model understands:
+
+| Request | Effect |
+|---|---|
+| "Recuerda que prefiero respuestas breves" / "Remember that I prefer short answers" | Saves one fact |
+| "¿Qué recuerdas de mí?" / "What do you remember about me?" | Lists or searches |
+| "Cambia mi ciudad a Vigo" / "Change my city to Vigo" | Updates |
+| "Olvida mi ciudad" / "Forget my city" | Deletes |
+| "Olvida todo" / "Forget everything" | Deletes all of the user's memories |
+
+The facts are rows in the SQLite memory database, so they survive restarts and
+count in `GET /v1/memory/stats`. They are added to the prompt of every later
+chat while `agent.context_from_memory` is on.
+
+- **Only on request.** The server checks that the user's message asks for the
+  change, in Spanish or English, or accepts an offer to make it. Otherwise the
+  tool refuses. Conversations are not mined for facts; that is the separate,
+  opt-in `[memory] enabled` service.
+- **Confirmed only when written.** The tool reads each write back before it
+  reports success. If the reply claims a change that did not happen, the server
+  appends a notice saying so.
+- **No secrets.** Passwords, tokens, API keys, card and account numbers, and
+  identity numbers are refused by pattern matching. That catches common forms,
+  not every possible secret. `memory_store`, `memory_manage` and
+  `POST /v1/memory/store` apply the same check. A chat in which the user typed
+  one is also left out of the trace database.
+- **One owner per user.** Memories belong to the authenticated user of the
+  request, never to a name the model or client supplies. The server has a single
+  API key and therefore a single user: everyone who holds the key shares the
+  same memories. External services should use
+  `OPENJARVIS_INTEGRATION_API_KEY`, which has no access to them. General searches, messaging channels, and scheduled agents
+  cannot read them.
+- **Limits.** 500 characters per memory and 200 memories per user.
+
+The tool needs the `sqlite` backend and an agent that calls tools, such as
+`orchestrator`. If you select tools yourself with `[tools] enabled`, add
+`memory_personal` to the list.
+
+---
+
 ## CLI Usage
 
 ```bash

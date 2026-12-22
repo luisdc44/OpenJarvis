@@ -51,6 +51,8 @@ EXPECTED_TOOLS = {
     "shell_exec",
     # memory_manage.py
     "memory_manage",
+    # memory_personal.py
+    "memory_personal",
     # user_profile_manage.py
     "user_profile_manage",
     # skill_manage.py

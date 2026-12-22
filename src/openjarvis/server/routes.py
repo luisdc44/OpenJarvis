@@ -171,8 +171,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     # Inject memory context into messages before dispatching
     config = getattr(request.app.state, "config", None)
     memory_backend = getattr(request.app.state, "memory_backend", None)
+    from openjarvis.memory.personal import personal_memory_owner
+
+    memory_owner = personal_memory_owner(request)
+    # An external integration (no owner) neither reads the owner's stored
+    # context nor feeds the automatic fact extraction.
     if (
         config is not None
+        and memory_owner
         and config.agent.context_from_memory
         and request_body.messages
     ):
@@ -190,6 +196,10 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                     break
 
             if query_text:
+                facts = [
+                    *facts,
+                    *_recall_personal(memory_backend, memory_owner, query_text),
+                ]
                 messages = _to_messages(request_body.messages)
                 # Direct engine paths need the server identity folded into
                 # memory here so adapters receive one leading system message.
@@ -241,6 +251,12 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 "Memory context injection failed",
                 exc_info=True,
             )
+
+    trace_store = getattr(request.app.state, "trace_store", None)
+    if trace_store is not None and _user_typed_sensitive(request_body):
+        # Traces keep the text of every turn on disk. Leave out the ones where
+        # the user typed a credential, so refusing to remember it means it.
+        trace_store = None
 
     # Run complexity analysis on the last user message
     complexity_info = None
@@ -297,6 +313,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 app_config=config,
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                remember=bool(memory_owner),
             )
         if use_server_agent:
             return await _handle_agent_stream(
@@ -304,19 +321,21 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 model,
                 request_body,
                 complexity_info,
-                trace_store=getattr(request.app.state, "trace_store", None),
+                trace_store=trace_store,
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                memory_owner=memory_owner,
             )
         return await _handle_stream(
             engine,
             model,
             request_body,
             complexity_info,
-            trace_store=getattr(request.app.state, "trace_store", None),
+            trace_store=trace_store,
             app_config=config,
             bus=getattr(request.app.state, "bus", None),
             memory_service=getattr(request.app.state, "memory_service", None),
+            remember=bool(memory_owner),
         )
 
     # Non-streaming: use agent if available, otherwise direct engine call.
@@ -346,8 +365,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             model,
             request_body,
             complexity_info,
-            trace_store=getattr(request.app.state, "trace_store", None),
+            trace_store=trace_store,
             bus=getattr(request.app.state, "bus", None),
+            memory_owner=memory_owner,
         )
     else:
         bus = getattr(request.app.state, "bus", None)
@@ -362,14 +382,67 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         )
 
     # Hand the completed exchange to the background memory service.
-    _remember_exchange(
-        getattr(request.app.state, "memory_service", None),
-        query_text_for_complexity,
-        response,
-        bus=getattr(request.app.state, "bus", None),
-        source="server.chat",
-    )
+    if memory_owner:
+        _remember_exchange(
+            getattr(request.app.state, "memory_service", None),
+            query_text_for_complexity,
+            response,
+            bus=getattr(request.app.state, "bus", None),
+            source="server.chat",
+        )
     return response
+
+
+def _recall_personal(backend, owner: str, query: str) -> list:
+    """Return the owner's personal memories as facts, or none on failure."""
+    from openjarvis.memory.personal import PersonalMemoryStore
+
+    if not PersonalMemoryStore.supports(backend):
+        return []
+    try:
+        return PersonalMemoryStore(backend).recall(owner, query)
+    except Exception:
+        logging.getLogger("openjarvis.server").warning(
+            "Personal memories could not be read", exc_info=True
+        )
+        return []
+
+
+def _user_typed_sensitive(req: ChatCompletionRequest) -> bool:
+    from openjarvis.security.sensitive import find_sensitive
+
+    return any(find_sensitive(m.content) for m in req.messages if m.role == "user")
+
+
+def _bind_personal_memory(agent, req: ChatCompletionRequest, owner: str):
+    """Bind the agent's personal-memory tool to this request's user.
+
+    Returns ``(bound_tool, restore)``. The tool is ``None`` when the agent does
+    not have it. The caller holds the agent's lock until it calls *restore*.
+    """
+    from openjarvis.tools._stubs import ToolExecutor
+    from openjarvis.tools.memory_personal import MemoryPersonalTool
+
+    executor = getattr(agent, "_executor", None)
+    if not isinstance(executor, ToolExecutor):
+        return None, lambda: None
+    unbound = next(
+        (t for t in agent._tools if isinstance(t, MemoryPersonalTool)),
+        None,
+    )
+    if unbound is None:
+        return None, lambda: None
+    previous_reply = next(
+        (m.content for m in reversed(req.messages[:-1]) if m.role == "assistant"),
+        "",
+    )
+    bound = unbound.for_request(
+        owner,
+        req.messages[-1].content if req.messages else "",
+        previous_reply or "",
+    )
+    executor.swap_tool(bound)
+    return bound, lambda: executor.swap_tool(unbound)
 
 
 def _response_content(response) -> str:
@@ -696,6 +769,7 @@ def _handle_agent(
     *,
     trace_store=None,
     bus=None,
+    memory_owner: str = "",
 ) -> ChatCompletionResponse:
     """Run through agent.
 
@@ -726,6 +800,7 @@ def _handle_agent(
         original_model = agent._model
         if model:
             agent._model = model
+        memory_tool, unbind_memory = _bind_personal_memory(agent, req, memory_owner)
         try:
             if trace_store is not None:
                 from openjarvis.traces.collector import TraceCollector
@@ -736,6 +811,12 @@ def _handle_agent(
                 result = agent.run(input_text, context=ctx)
         finally:
             agent._model = original_model
+            unbind_memory()
+
+    if memory_tool is not None:
+        correction = memory_tool.correction_for(result.content or "")
+        if correction:
+            result.content = f"{result.content}\n\n{correction}"
 
     usage = UsageInfo(
         prompt_tokens=result.metadata.get("prompt_tokens", 0),
@@ -780,6 +861,7 @@ async def _handle_agent_stream(
     trace_store=None,
     bus=None,
     memory_service=None,
+    memory_owner: str = "",
 ):
     """Run the configured agent and return its result as an SSE response.
 
@@ -816,6 +898,7 @@ async def _handle_agent_stream(
                 complexity_info,
                 trace_store=trace_store,
                 bus=bus,
+                memory_owner=memory_owner,
             )
         except Exception as exc:
             logging.getLogger("openjarvis.server").error(
@@ -871,13 +954,14 @@ async def _handle_agent_stream(
             finish_data["audio"] = audio_meta.model_dump()
         yield f"data: {_json.dumps(finish_data)}\n\n"
 
-        _record_completed_exchange(
-            memory_service,
-            query_text,
-            content,
-            bus=bus,
-            source="server.chat.stream",
-        )
+        if memory_owner:
+            _record_completed_exchange(
+                memory_service,
+                query_text,
+                content,
+                bus=bus,
+                source="server.chat.stream",
+            )
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
@@ -896,6 +980,7 @@ async def _handle_stream_tools(
     app_config=None,
     bus=None,
     memory_service=None,
+    remember: bool = True,
 ):
     """Stream a raw OpenAI-compat function-calling response via SSE.
 
@@ -1000,7 +1085,7 @@ async def _handle_stream_tools(
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
         yield f"data: {_json.dumps(finish_dict)}\n\n"
-        if full_content:
+        if full_content and remember:
             _record_completed_exchange(
                 memory_service,
                 query_text,
@@ -1027,6 +1112,7 @@ async def _handle_stream(
     app_config=None,
     bus=None,
     memory_service=None,
+    remember: bool = True,
 ):
     """Stream response using SSE format.
 
@@ -1169,7 +1255,7 @@ async def _handle_stream(
                 ended_at=time.time(),
             )
 
-        if full_content:
+        if full_content and remember:
             _record_completed_exchange(
                 memory_service,
                 query_text,

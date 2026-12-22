@@ -31,6 +31,7 @@ _BUILTIN_TOOL_MODULES = (
     "docker_shell_exec",
     "shell_exec",
     "memory_manage",
+    "memory_personal",
     "user_profile_manage",
     "skill_manage",
     "file_write",

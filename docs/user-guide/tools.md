@@ -193,6 +193,7 @@ All built-in tools are registered via `@ToolRegistry.register()` and are availab
 | **File I/O** | `file_read` | Read file contents with safety validations |
 | **HTTP** | `http_request` | Make HTTP requests with SSRF protection |
 | **Memory** | `retrieval` | Search the memory backend for relevant context |
+| **Memory** | `memory_personal` | Save, search, update and delete what the chat user asked to remember (`jarvis serve` only) |
 | **Memory** | `memory_store` | Store content in the memory backend |
 | **Memory** | `memory_retrieve` | Retrieve relevant content from the memory backend |
 | **Memory** | `memory_search` | Full-text search across stored memory |

@@ -100,9 +100,27 @@ disk:
       sizeGB: 1
 ```
 
-The mount path must equal `OPENJARVIS_HOME`. That directory holds the memory
-database and the agents, traces, telemetry, and credential files. Conversation
-history in the web UI is separate: it lives in each browser's local storage.
+`OPENJARVIS_HOME` must be the mount path or a directory below it, such as
+`/home/openjarvis/.openjarvis/data`. It holds the memory database
+(`memory.db`) and the agents, traces, telemetry, and credential files.
+Conversation history in the web UI is separate: it lives in each browser's
+local storage.
+
+By default the server also keeps the text of each chat turn in `traces.db`. Set
+the environment variable `OPENJARVIS_STORE_CONVERSATIONS=false`, or `enabled =
+false` under `[traces]` in `config.toml`, to stop that. Personal memories keep
+working. Features that learn from past chats have no new data, traces already
+written stay until you delete them, and messaging channels still keep the recent
+history of each chat in `sessions.db`.
+
+## Keys for external integrations
+
+Whoever holds `OPENJARVIS_API_KEY` is the owner and can use the owner's personal
+memories. Give an external service that calls the API its own key instead: set
+`OPENJARVIS_INTEGRATION_API_KEY` to a different secret. That key can only call
+`/v1/chat/completions` and `/v1/models`. Its requests get no stored context, and
+its attempts to use personal memory fail. Messaging channels configured in
+OpenJarvis have no access to personal memory either.
 
 Before relying on it:
 
@@ -110,7 +128,8 @@ Before relying on it:
   the service can write to the mounted disk: store a memory, restart the
   service, and search for it. A failure to open the memory database is not
   fatal, so the server starts and `/health` answers 200 without memory. The
-  startup log shows `Memory: active` when it opened.
+  startup log shows `Memory: active` and the database path when it opened, or
+  `Memory backend failed to open` and the reason.
 - **Expect a short outage on each deploy.** A service with a disk runs a single
   instance and Render stops it before starting the new one.
 - **Back up the databases yourself.** Render advises against recovering a
