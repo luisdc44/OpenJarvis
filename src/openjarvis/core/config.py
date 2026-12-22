@@ -8,6 +8,7 @@ found in the TOML file.
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import platform
 import shutil
@@ -2087,6 +2088,23 @@ def _conversation_storage_allowed() -> bool:
     return value in ("", "1", "true", "yes", "on")
 
 
+def _temperature_override() -> Optional[float]:
+    """Return ``OPENJARVIS_TEMPERATURE`` when it is a usable number."""
+    value = os.environ.get("OPENJARVIS_TEMPERATURE", "").strip()
+    if not value:
+        return None
+    try:
+        temperature = float(value)
+    except ValueError:
+        temperature = -1.0
+    if 0.0 <= temperature <= 2.0:
+        return temperature
+    logging.getLogger(__name__).warning(
+        "OPENJARVIS_TEMPERATURE must be between 0 and 2; ignored"
+    )
+    return None
+
+
 @functools.lru_cache(maxsize=1)
 def load_config(path: Optional[Path] = None) -> JarvisConfig:
     """Detect hardware, build defaults, overlay TOML overrides.
@@ -2183,6 +2201,10 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
 
     if not _conversation_storage_allowed():
         cfg.traces.enabled = False
+
+    temperature = _temperature_override()
+    if temperature is not None:
+        cfg.intelligence.temperature = temperature
 
     return cfg
 

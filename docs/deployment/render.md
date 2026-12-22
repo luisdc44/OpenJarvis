@@ -129,7 +129,7 @@ OPENJARVIS_TIMEZONE=America/Mexico_City
 OPENJARVIS_PRONUNCIATIONS=<WRITTEN>=<Spoken>
 ```
 
-Deploy a version that includes the feature, then look for `Persona: jarvis v1`
+Deploy a version that includes the feature, then look for `Persona: jarvis v2`
 in the startup log. Removing `OPENJARVIS_PERSONA` turns it off. The profile
 writes nothing to the disk and does not touch `memory.db`.
 

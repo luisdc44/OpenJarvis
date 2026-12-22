@@ -258,14 +258,18 @@ def serve(
 
     # The server also answers integrations and messaging channels. Only requests
     # authenticated as the owner get the owner's private details.
-    from openjarvis.prompt.persona import active_persona, require_owner_verification
+    from openjarvis.prompt.persona import (
+        active_persona,
+        notes_status,
+        require_owner_verification,
+    )
 
     require_owner_verification()
     persona = active_persona()
     if persona is not None:
         console.print(
-            f"  Persona:   [cyan]{persona.label}[/cyan] (sensitive tools need "
-            "authorization)"
+            f"  Persona:   [cyan]{persona.label}[/cyan] ({notes_status()}; sensitive "
+            "tools need authorization)"
         )
 
     # Resolve host/port from CLI args or config
