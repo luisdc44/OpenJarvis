@@ -75,6 +75,20 @@ channels and integrations have nobody to ask, so these tools are refused there.
 Tools that already required a confirmation, such as `shell_exec`, stay
 unavailable in the web chat.
 
+### External services
+
+Give services such as n8n or an ElevenLabs agent
+`OPENJARVIS_INTEGRATION_API_KEY`, never your own key. Whoever holds your key is
+you: an automation with it could read a code in one reply and send it back.
+
+With the integration key, a service can chat with the assistant in character. It
+gets none of your details or memories, and sensitive tools are refused. If a
+request brings its own `tools`, it goes straight to the model with the system
+prompt of the caller, so put the character there too.
+
+When the assistant should start a workflow, make the webhook accept only `POST`.
+A `GET` is treated as reading and needs no authorization.
+
 What this does not cover:
 
 - It governs tools run by OpenJarvis. An agent that runs its own external

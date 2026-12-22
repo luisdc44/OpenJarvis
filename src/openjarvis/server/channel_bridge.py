@@ -265,7 +265,12 @@ class ChannelBridge:
                 response_text = f"Research error: {exc}"
         elif self._system is not None:
             try:
-                result = self._system.ask(query)
+                # A listener started while the owner configured the channel
+                # inherits the owner's request context. The sender is not them.
+                from openjarvis.prompt.persona import unverified_caller
+
+                with unverified_caller():
+                    result = self._system.ask(query)
                 response_text = result.get("content", str(result))
             except Exception:
                 logger.exception("Error in JarvisSystem.ask()")

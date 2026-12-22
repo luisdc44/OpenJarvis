@@ -228,3 +228,45 @@ def test_external_tools_need_authorization_whatever_their_name():
     Remote.__module__ = "some_plugin"
     assert needs_authorization(Remote(), {}) is True
     assert needs_authorization(CalculatorTool(), {}) is False
+
+
+def test_simultaneous_requests_cannot_share_a_code():
+    from concurrent.futures import ThreadPoolExecutor
+
+    tool = Send()
+    _, notice = turn(ToolExecutor([tool]), "Manda", to="eva")
+    approval = f"Autorizo {code_in(notice)}"
+    # Both turns saw the code as valid before either used it.
+    sessions = [AuthorizationSession("default", approval) for _ in range(8)]
+
+    def run(session):
+        executor = ToolExecutor([tool])
+        executor.authorization = session
+        call = ToolCall(id="1", name="channel_send", arguments='{"to": "eva"}')
+        return executor.execute(call).success
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sorted(pool.map(run, sessions)) == [False] * 7 + [True]
+    assert len(tool.sent) == 1
+
+
+def test_one_code_covers_one_call_in_a_turn():
+    tool = Send()
+    executor = ToolExecutor([tool])
+    _, notice = turn(executor, "Manda", to="eva")
+    code = code_in(notice)
+    executor.authorization = AuthorizationSession("default", f"Autorizo {code}")
+    call = ToolCall(id="1", name="channel_send", arguments='{"to": "eva"}')
+    assert executor.execute(call).success
+    assert not executor.execute(call).success
+    assert len(tool.sent) == 1
+    assert code_in(executor.authorization.notice()) != code
+
+
+def test_restart_cancels_waiting_actions(monkeypatch):
+    tool = Send()
+    executor = ToolExecutor([tool])
+    _, notice = turn(executor, "Manda", to="eva")
+    monkeypatch.setattr(authorization, "_STORE", authorization._PendingStore())
+    turn(executor, f"Autorizo {code_in(notice)}", to="eva")
+    assert tool.sent == []

@@ -205,3 +205,73 @@ def test_speech_uses_the_spoken_form(server):
     )
     assert response.status_code == 200
     assert spoken == ["Bienvenido a Ac Mex."]
+
+
+def test_external_service_keeps_its_prompt_and_gets_the_persona(server):
+    """n8n and ElevenLabs send a system prompt, and fields OpenAI lacks."""
+    response = server.client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer external"},
+        json={
+            "model": "gpt-4o-mini",
+            "stream": True,
+            "user_id": "caller",
+            "elevenlabs_extra_body": {"campaign": 1},
+            "messages": [
+                {"role": "system", "content": "You are on a phone call."},
+                {"role": "user", "content": "hola"},
+            ],
+        },
+    )
+    assert response.status_code == 200
+    prompt = server.engine.system_prompt
+    assert "You are JARVIS" in prompt and "You are on a phone call." in prompt
+    assert OWNER not in prompt
+
+
+def test_elevenlabs_receives_the_spoken_form(server, monkeypatch):
+    from openjarvis.speech import elevenlabs_tts
+
+    sent = []
+
+    def synthesize(_key, text, *_args, **_kwargs):
+        sent.append(text)
+        return b"\0\0"
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "placeholder")
+    monkeypatch.setattr(elevenlabs_tts, "_elevenlabs_synthesize", synthesize)
+    server.app.state.tts_resolved = True
+    server.app.state.tts_backend = elevenlabs_tts.ElevenLabsTTSBackend()
+    response = server.client.post(
+        "/v1/speech/synthesize",
+        headers={"Authorization": "Bearer owner"},
+        json={"text": "Bienvenido a ACMEX."},
+    )
+    assert response.status_code == 200
+    assert sent == ["Bienvenido a Ac Mex."]
+
+
+def test_channel_configured_by_the_owner_does_not_inherit_them(tmp_path):
+    from openjarvis.core.events import EventBus
+    from openjarvis.server.channel_bridge import ChannelBridge
+    from openjarvis.server.session_store import SessionStore
+
+    seen = []
+
+    def ask(_query):
+        seen.append(persona.owner_verified())
+        return {"content": "ok"}
+
+    bridge = ChannelBridge(
+        channels={},
+        session_store=SessionStore(str(tmp_path / "sessions.db")),
+        bus=EventBus(),
+        system=SimpleNamespace(ask=ask),
+    )
+    token = persona._owner_verified.set(True)
+    try:
+        bridge.handle_incoming("stranger", "hola", "sms")
+        assert persona.owner_verified()
+    finally:
+        persona._owner_verified.reset(token)
+    assert seen == [False]
