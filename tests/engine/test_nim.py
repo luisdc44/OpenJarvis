@@ -180,6 +180,31 @@ def test_health_falls_back_to_models(respx_mock) -> None:
     engine.close()
 
 
+def test_hosted_nvidia_catalog_is_not_healthy_without_a_key(
+    respx_mock, monkeypatch
+) -> None:
+    """Its model list is public, but every chat request needs NIM_API_KEY."""
+    monkeypatch.delenv("NIM_API_KEY", raising=False)
+    monkeypatch.delenv("NIM_HOST", raising=False)
+    engine = NIMEngine()
+
+    assert engine.health() is False
+    assert respx_mock.calls.call_count == 0
+    engine.close()
+
+
+def test_hosted_nvidia_catalog_is_healthy_with_a_key(respx_mock, monkeypatch) -> None:
+    monkeypatch.setenv("NIM_API_KEY", "test-key")
+    monkeypatch.delenv("NIM_HOST", raising=False)
+    respx_mock.get("https://integrate.api.nvidia.com/v1/health/ready").mock(
+        return_value=httpx.Response(200)
+    )
+    engine = NIMEngine()
+
+    assert engine.health() is True
+    engine.close()
+
+
 class TestCloudReporting:
     """Whether NIM declares itself a cloud engine.
 

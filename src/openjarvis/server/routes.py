@@ -1215,11 +1215,18 @@ async def _handle_stream(
 async def list_models(request: Request) -> ModelListResponse:
     """List selectable engine models for the installed-model picker.
 
-    Direct cloud models live in the Cloud Models tab. Models advertised by a
-    configured LiteLLM engine remain here because LiteLLM owns their routing
-    and may use provider-qualified IDs that resemble OpenRouter IDs.
+    Direct cloud models live in the Cloud Models tab, except the model this
+    server was configured with: it is what an operator deployed, and a browser
+    has no other way to select it (the Cloud Models tab needs desktop key
+    storage). Models advertised by a configured LiteLLM engine remain here
+    because LiteLLM owns their routing and may use provider-qualified IDs that
+    resemble OpenRouter IDs.
     """
-    from openjarvis.server.cloud_router import is_cloud_model, list_local_models
+    from openjarvis.server.cloud_router import (
+        has_provider_key,
+        is_cloud_model,
+        list_local_models,
+    )
 
     # Prefer engine.list_models() so mock engines work in tests.
     # Filter out direct-cloud model IDs that may appear via MultiEngine, but
@@ -1248,18 +1255,32 @@ async def list_models(request: Request) -> ModelListResponse:
     # picker lands on whatever the engine happens to list first (e.g. a 1B
     # model) instead of [intelligence] default_model.
     active_model = getattr(request.app.state, "model", "")
+    # A configured cloud model was filtered out above, or may be missing from
+    # the engine's static catalog. Offer it only when this server can serve it.
+    direct_cloud_model = ""
+    if (
+        active_model
+        and active_model not in model_ids
+        and is_cloud_model(active_model)
+        and has_provider_key(active_model)
+        and not is_embed_only_model(active_model)
+    ):
+        direct_cloud_model = active_model
+        model_ids.append(active_model)
     if active_model and active_model in model_ids:
         model_ids = [active_model] + [m for m in model_ids if m != active_model]
+
+    def _owner(model_id: str) -> str:
+        if model_id == direct_cloud_model:
+            return "cloud"
+        key = _engine_key_for_model(engine, model_id)
+        return key if key in ("litellm", "nim") else "openjarvis"
 
     return ModelListResponse(
         data=[
             ModelObject(
                 id=mid,
-                owned_by=(
-                    _engine_key_for_model(engine, mid)
-                    if _engine_key_for_model(engine, mid) in ("litellm", "nim")
-                    else "openjarvis"
-                ),
+                owned_by=_owner(mid),
             )
             for mid in model_ids
         ],

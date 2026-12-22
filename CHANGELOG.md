@@ -67,6 +67,16 @@ stack with `mss`/`Pillow` fallbacks on other platforms. Adds the
 
 ### Fixed
 
+**The web model picker omitted the cloud model the server runs.** With
+`jarvis serve --engine cloud --model gpt-4o-mini`, `/v1/models` filtered out
+every direct cloud model, so the UI had nothing valid to select. The configured
+model is now listed first when the server holds its provider key. NVIDIA's
+hosted NIM catalog is no longer treated as available without `NIM_API_KEY`:
+its public model list filled the picker with models that rejected every chat.
+
+**The Render Blueprint exited with status 128.** Render replaces the image's
+entrypoint with `dockerCommand`, which now starts with `jarvis serve`.
+
 **Apple Silicon energy was never measured, only modelled.**
 `telemetry/energy_apple.py` imported `AppleSiliconMonitor` from
 `zeus.device.soc.apple`; no such class has ever existed there. The import

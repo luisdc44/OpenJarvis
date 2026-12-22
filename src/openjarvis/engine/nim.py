@@ -23,6 +23,8 @@ from openjarvis.engine._stubs import StreamChunk
 
 logger = logging.getLogger(__name__)
 
+_NVIDIA_HOSTED_HOST = "integrate.api.nvidia.com"
+
 
 def _host_is_local(host: str) -> bool:
     """Return True when *host* points at this machine or the local network."""
@@ -287,6 +289,14 @@ class NIMEngine(InferenceEngine):
         return [m["id"] for m in data.get("data", [])]
 
     def health(self) -> bool:
+        # NVIDIA's hosted catalog answers GET /v1/models without credentials
+        # but rejects unauthenticated inference. Reporting it healthy would
+        # advertise models that can only fail, in every deployment.
+        if (
+            self._api_key is None
+            and httpx.URL(self._host).host.lower() == _NVIDIA_HOSTED_HOST
+        ):
+            return False
         try:
             resp = self._client.get(
                 f"{self._api_prefix}/health/ready",

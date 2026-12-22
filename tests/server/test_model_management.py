@@ -530,3 +530,76 @@ class TestModelsEndpointExtended:
         assert resp.status_code == 200
         assert [m["id"] for m in resp.json()["data"]] == ["qwen3.5:4b"]
         mock_to_thread.assert_awaited_once_with(engine.list_models)
+
+
+class TestConfiguredCloudModel:
+    """The browser must be able to pick the cloud model the server runs."""
+
+    @staticmethod
+    def _models(engine, model):
+        with patch(
+            "openjarvis.server.cloud_router.list_local_models",
+            new_callable=AsyncMock,
+            return_value=[],
+        ):
+            resp = TestClient(create_app(engine, model)).get("/v1/models")
+        assert resp.status_code == 200
+        return resp
+
+    @pytest.fixture(autouse=True)
+    def _only_openai_key(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(
+            "openjarvis.server.cloud_router._CLOUD_ENV_FILE", tmp_path / "none"
+        )
+        for name in (
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "OPENROUTER_API_KEY",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-value")
+
+    def test_is_listed_without_other_cloud_models_or_the_key(self):
+        engine = _make_engine(engine_id="cloud", models=["gpt-4o", "gpt-4o-mini"])
+        engine.is_cloud = True
+
+        resp = self._models(engine, "gpt-4o-mini")
+
+        assert [(m["id"], m["owned_by"]) for m in resp.json()["data"]] == [
+            ("gpt-4o-mini", "cloud")
+        ]
+        assert "sk-secret-value" not in resp.text
+
+    def test_is_first_alongside_another_engines_catalog(self):
+        from openjarvis.engine.multi import MultiEngine
+
+        cloud = _make_engine(engine_id="cloud", models=["gpt-4o", "gpt-4o-mini"])
+        cloud.is_cloud = True
+        nim = _make_engine(engine_id="nim", models=["meta/llama-3.1-70b-instruct"])
+        nim.is_cloud = True
+
+        resp = self._models(
+            MultiEngine([("cloud", cloud), ("nim", nim)]), "gpt-4o-mini"
+        )
+
+        assert [(m["id"], m["owned_by"]) for m in resp.json()["data"]] == [
+            ("gpt-4o-mini", "cloud"),
+            ("meta/llama-3.1-70b-instruct", "nim"),
+        ]
+
+    def test_successor_missing_from_the_static_catalog_is_listed(self):
+        """Replacing the model must not wait for a catalog update."""
+        engine = _make_engine(engine_id="cloud", models=["gpt-4o-mini"])
+        engine.is_cloud = True
+
+        resp = self._models(engine, "gpt-future-mini")
+
+        assert [m["id"] for m in resp.json()["data"]] == ["gpt-future-mini"]
+
+    @pytest.mark.parametrize("model", ["claude-sonnet-4-6", "text-model"])
+    def test_is_hidden_when_the_server_cannot_serve_it(self, model):
+        engine = _make_engine(engine_id="cloud", models=["gpt-4o-mini"])
+        engine.is_cloud = True
+
+        assert self._models(engine, model).json()["data"] == []

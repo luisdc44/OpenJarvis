@@ -10,6 +10,7 @@ import {
   getCloudKeyStatus,
   saveCloudKey,
 } from '../lib/api';
+import { isRemoteModelOwner } from '../lib/model-capabilities';
 
 /** Popular models that users can download from the catalogue. */
 const CATALOGUE_MODELS = [
@@ -379,7 +380,7 @@ export function CommandPalette() {
                       className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
                       style={{ background: 'none', border: 'none', padding: 0 }}
                     >
-                      {model.owned_by === 'litellm' ? (
+                      {isRemoteModelOwner(model.owned_by) ? (
                         <Cloud size={16} style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }} />
                       ) : (
                         <Cpu size={16} style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }} />
@@ -395,7 +396,7 @@ export function CommandPalette() {
                         </span>
                       )}
                     </button>
-                    {model.owned_by !== 'litellm' && (
+                    {!isRemoteModelOwner(model.owned_by) && (
                       <button
                         onClick={() => handleDelete(model.id)}
                         disabled={isDeleting}

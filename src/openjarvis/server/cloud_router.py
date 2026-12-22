@@ -102,6 +102,28 @@ def is_cloud_model(model: str) -> bool:
     return get_provider(model) is not None
 
 
+_PROVIDER_KEY_NAMES = {
+    "openai": ("OPENAI_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "minimax": ("MINIMAX_API_KEY",),
+    "atlascloud": ("ATLASCLOUD_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+}
+
+
+def has_provider_key(model: str) -> bool:
+    """Return True if the server holds a key for the cloud provider of *model*.
+
+    Only presence is reported; the key itself never leaves this process.
+    """
+    names = _PROVIDER_KEY_NAMES.get(get_provider(model) or "", ())
+    if not names:
+        return False
+    keys = _load_keys()
+    return any(keys.get(name) for name in names)
+
+
 def _openrouter_model_id(model: str) -> str:
     """Return the provider-facing ID for an OpenRouter model."""
     prefix = "openrouter/"

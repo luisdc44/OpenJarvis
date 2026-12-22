@@ -20,3 +20,10 @@ export function isEmbedOnlyModel(modelId: string): boolean {
     EMBEDDING_MODEL_PREFIXES.some((prefix) => leaf.startsWith(prefix))
   );
 }
+
+/** Backends whose models are served remotely: nothing to delete or preload. */
+const REMOTE_MODEL_OWNERS = new Set(['cloud', 'litellm', 'nim']);
+
+export function isRemoteModelOwner(owner?: string): boolean {
+  return !!owner && REMOTE_MODEL_OWNERS.has(owner);
+}

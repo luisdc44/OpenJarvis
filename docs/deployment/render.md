@@ -25,6 +25,49 @@ for all of them. To use another provider, install its corresponding OpenJarvis
 inference extra in the image, change `--model` to a model that provider serves,
 and replace the secret in your own Blueprint.
 
+Render runs `dockerCommand` in place of the image's `jarvis` entrypoint, so the
+command must start with `jarvis serve`. A command that starts with `serve`
+exits with status 128. This differs from `docker run IMAGE serve ...` and
+Compose, which keep the entrypoint.
+
+## The model picker
+
+The web UI lists the model passed to `--model` first and selects it by default.
+Other models of the same provider are not listed. Provider keys stay on the
+server: the browser only sends `OPENJARVIS_API_KEY`.
+
+NVIDIA's hosted NIM catalog appears only when `NIM_API_KEY` is set. Its model
+list is public, but every chat request to it needs that key.
+
+## Replace the model before it is retired
+
+Providers retire models on published dates; check
+[OpenAI's deprecations page](https://platform.openai.com/docs/deprecations) for
+the model in `--model`. After that date every chat request fails while
+`/health` still answers 200, so a health check does not detect it.
+
+1. Choose the successor and confirm your OpenAI project can use it.
+2. Run a second service, or a local container, with the same image and
+   `--model <successor>`. The picker offers the configured model even when it is
+   missing from OpenJarvis's built-in catalog.
+3. Compare answers in every language you use, tool calls, streaming in the web
+   UI, latency, and cost on a fixed set of prompts.
+4. Change `--model` in `render.yaml` and deploy. Keep the previous value at hand:
+   until the retirement date, restoring it is the rollback.
+
+Three things need attention for a new model:
+
+- Cost figures use the static `PRICING` table in
+  `src/openjarvis/engine/cloud.py`. A model missing from it is reported as
+  costing zero.
+- The default agent uses the cloud engine, which sends `max_completion_tokens`
+  and retries without `temperature` when a model rejects it. The direct
+  streaming path in `src/openjarvis/server/cloud_router.py`, used when the
+  server agent has no tools, still sends `max_tokens` and `temperature`, which
+  newer models may reject.
+- Managed agents and scheduled tasks can store their own model. Update those
+  as well.
+
 ## Storage and free-instance limits
 
 !!! warning "Free instances do not preserve OpenJarvis data"
@@ -43,3 +86,39 @@ preserve the default OpenJarvis home.
 
 The Blueprint intentionally does not declare a disk because Render does not
 support persistent disks on free services.
+
+### Add a persistent disk
+
+This is a paid change. In your own Blueprint, replace `plan: free` and add the
+disk:
+
+```yaml
+    plan: starter
+    disk:
+      name: openjarvis-data
+      mountPath: /home/openjarvis/.openjarvis
+      sizeGB: 1
+```
+
+The mount path must equal `OPENJARVIS_HOME`. That directory holds the memory
+database and the agents, traces, telemetry, and credential files. Conversation
+history in the web UI is separate: it lives in each browser's local storage.
+
+Before relying on it:
+
+- **Check write access.** The image runs as UID 10001, not root. Confirm that
+  the service can write to the mounted disk: store a memory, restart the
+  service, and search for it. A failure to open the memory database is not
+  fatal, so the server starts and `/health` answers 200 without memory. The
+  startup log shows `Memory: active` when it opened.
+- **Expect a short outage on each deploy.** A service with a disk runs a single
+  instance and Render stops it before starting the new one.
+- **Back up the databases yourself.** Render advises against recovering a
+  database from a disk snapshot, because it may be restored in a corrupt state.
+  The databases use write-ahead logging, so copying only the `.db` file can lose
+  recent data. Use SQLite's online backup from the service shell, then copy the
+  result off the disk:
+
+  ```bash
+  python -c "import os, sqlite3; h = os.environ['OPENJARVIS_HOME']; sqlite3.connect(h + '/memory.db').backup(sqlite3.connect(h + '/memory.backup.db'))"
+  ```
