@@ -30,6 +30,9 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
   if (usage && (usage.prompt_tokens || usage.completion_tokens)) {
     parts.push(`${usage.prompt_tokens} input tokens`);
     parts.push(`${usage.completion_tokens} output tokens`);
+    if (typeof usage.estimated_text_usd === 'number') {
+      parts.push(`texto ≈ ${usage.estimated_text_usd.toFixed(6)} USD`);
+    }
   }
 
   if (parts.length === 0 && !usage?.total_tokens) return null;
