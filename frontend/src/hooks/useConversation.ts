@@ -89,7 +89,7 @@ export function useConversation(send: Send) {
         if (/\d{6}/u.test(spoken)) return fail('Revisa el código en el chat.');
         setPhase('Preparando voz');
         busy = false;
-        await useTtsStore.getState().speak(reply.id, spoken);
+        await useTtsStore.getState().speak(reply.id, spoken, context);
         if (!signal.aborted && useTtsStore.getState().state === 'idle' && !busy) listen();
       } catch {
         fail('Se detuvo la conversación. Comprueba la transcripción y el chat.');
