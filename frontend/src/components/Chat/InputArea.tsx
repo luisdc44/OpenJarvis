@@ -14,6 +14,7 @@ import {
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
+import { useConversation } from '../../hooks/useConversation';
 import { useSpeech } from '../../hooks/useSpeech';
 import type {
   ChatMessage,
@@ -174,13 +175,14 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
-  const sendMessage = useCallback(async () => {
-    const content = input.trim();
+  const sendMessage = useCallback(async (spoken?: string, signal?: AbortSignal) => {
+    const content = (spoken ?? input).trim();
     if (!content || streamState.isStreaming) return;
     const voice = replyVoiceCommand(content);
     if (voice) {
       const tts = useTtsStore.getState();
       await tts.ensureHealth();
+      if (signal?.aborted) return;
       if (!useTtsStore.getState().voices?.includes(voice)) {
         toast.error('Esa voz no está configurada.');
         return;
@@ -198,7 +200,7 @@ export function InputArea() {
 
     setInput('');
 
-    let convId = activeId;
+    let convId = signal ? useAppStore.getState().activeId : activeId;
     if (!convId) {
       convId = createConversation(selectedModel);
     }
@@ -226,6 +228,8 @@ export function InputArea() {
       isResearch: deepResearch || undefined,
     };
     addMessage(convId, assistantMsg);
+    // The conversation session owns playback, even if normal autoplay is on.
+    if (signal) useTtsStore.getState().markAutoSpoken(assistantMsg.id);
 
     // Start streaming
     const startTime = Date.now();
@@ -236,6 +240,8 @@ export function InputArea() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const cancelTurn = () => controller.abort();
+    signal?.addEventListener('abort', cancelTurn);
 
     let accumulatedContent = '';
     let usage: TokenUsage | undefined;
@@ -262,7 +268,7 @@ export function InputArea() {
       timestamp: Date.now(),
       level: 'info',
       category: 'chat',
-      message: deepResearch
+      message: signal ? 'Voice turn' : deepResearch
         ? `Research: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}"`
         : `Request: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}" → ${selectedModel}`,
     });
@@ -489,6 +495,7 @@ export function InputArea() {
       // numbers don't get stuck on the last sample.
       useAppStore.getState().setLiveEnergy(null);
     } finally {
+      signal?.removeEventListener('abort', cancelTurn);
       if (!accumulatedContent) {
         accumulatedContent = 'No response was generated. Please try again.';
       }
@@ -547,6 +554,12 @@ export function InputArea() {
           .catch(() => {});
       }
     }
+    if (signal && !signal.aborted) {
+      if (controller.signal.aborted || accumulatedContent.startsWith('Error:')) {
+        throw new Error('Conversation interrupted');
+      }
+      return { id: assistantMsg.id, content: accumulatedContent };
+    }
   }, [
     input,
     activeId,
@@ -562,6 +575,9 @@ export function InputArea() {
     maxTokens,
   ]);
 
+  const conversation = useConversation(sendMessage);
+  const outputEnabled = useAppStore(s => s.settings.voiceOutputEnabled);
+  const inCall = Boolean(conversation.phase);
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -576,7 +592,7 @@ export function InputArea() {
           <button
             type="button"
             onClick={() => setDeepResearch(!deepResearch)}
-            disabled={streamState.isStreaming}
+            disabled={inCall || streamState.isStreaming}
             aria-pressed={deepResearch}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
             style={{
@@ -590,6 +606,32 @@ export function InputArea() {
             Deep Research
           </button>
         </div>
+        {speechEnabled && outputEnabled && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {inCall ? (
+              <>
+                <span role="status" style={{ color: 'var(--color-accent)' }}>
+                  ● {conversation.phase}
+                </span>
+                <button type="button" className="rounded-full px-3 py-2 bg-red-700 text-white"
+                  onClick={conversation.stop}>Terminar conversación</button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="rounded-full px-3 py-2 disabled:opacity-40"
+                  style={{ background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}
+                  disabled={micDisabled || speechState !== 'idle' || modelLoading || !selectedModel || deepResearch || !!input.trim()}
+                  onClick={conversation.start}>Conversación continua</button>
+                <label className="flex items-center gap-1">
+                  <input type="checkbox" checked={conversation.interruptible}
+                    onChange={e => conversation.setInterruptible(e.target.checked)} />
+                  Interrumpir con voz (usa audífonos)
+                </label>
+                <span>Al iniciar, el micrófono envía cada turno al pausar y las respuestas se leen con créditos.</span>
+              </>
+            )}
+          </div>
+        )}
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
           <div
             className="text-[11px] leading-snug"
@@ -620,9 +662,9 @@ export function InputArea() {
           rows={1}
           className="flex-1 bg-transparent outline-none resize-none text-sm leading-relaxed"
           style={{ color: 'var(--color-text)', maxHeight: '200px' }}
-          disabled={streamState.isStreaming || modelLoading}
+          disabled={inCall || streamState.isStreaming || modelLoading}
         />
-        {isCurrentChatStreaming ? (
+        {inCall ? null : isCurrentChatStreaming ? (
           <button
             onClick={stopStreaming}
             className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer"
@@ -636,12 +678,12 @@ export function InputArea() {
             <MicButton
               state={speechState}
               onClick={handleMicClick}
-              disabled={micDisabled}
+              disabled={inCall || micDisabled}
               reason={micReason}
             />
             <button
-              onClick={sendMessage}
-              disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
+              onClick={() => sendMessage()}
+              disabled={inCall || streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
