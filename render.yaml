@@ -9,13 +9,16 @@ services:
     region: oregon
     dockerfilePath: ./deploy/docker/Dockerfile
     dockerContext: .
-    # Override the Dockerfile CMD while preserving its `jarvis` entrypoint.
+    # Render runs this command in place of the image's `jarvis` entrypoint, so
+    # it must name the executable. Starting it with `serve` fails with exit
+    # status 128. (Plain Docker and Compose keep the entrypoint; there the
+    # override starts with `serve`.)
     # Render's default web-service port is 10000. Pin PORT and the CLI argument
     # to that same value because Docker commands do not interpolate `$PORT`.
     # Pin a cloud model as well as the engine. The repository's default model
     # is local-only, so omitting this would make `jarvis serve` reject the
     # otherwise healthy cloud engine during startup.
-    dockerCommand: serve --host 0.0.0.0 --port 10000 --engine cloud --model gpt-4o-mini
+    dockerCommand: jarvis serve --host 0.0.0.0 --port 10000 --engine cloud --model gpt-4o-mini
     healthCheckPath: /health
     autoDeploy: true
     envVars:

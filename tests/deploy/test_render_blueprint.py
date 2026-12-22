@@ -40,7 +40,7 @@ def _docker_json_instruction(name: str) -> list[str]:
 
 
 def _run_fake_jarvis(tmp_path: Path, argv: list[str]) -> list[str]:
-    """Run an argv assembled with Docker's exec-form ENTRYPOINT semantics."""
+    """Run an argv whose first item is the ``jarvis`` executable."""
     fake_jarvis = tmp_path / "jarvis"
     fake_jarvis.write_text(
         "#!/bin/sh\nprintf '%s\\0' \"$@\"\n",
@@ -61,9 +61,11 @@ def test_render_selects_cloud_engine_through_the_serve_cli(tmp_path: Path) -> No
     assert "$" not in command
     assert "/bin/sh" not in command
 
-    # Render replaces CMD but preserves the image's exec-form ENTRYPOINT.
-    # Exercise the resulting argv without starting a real server.
-    argv = [*_docker_json_instruction("ENTRYPOINT"), *shlex.split(command)]
+    # Render runs dockerCommand in place of the image's ENTRYPOINT: a command
+    # starting with ``serve`` exited with status 128 in a real deployment, and
+    # the same command prefixed with ``jarvis`` started.
+    argv = shlex.split(command)
+    assert argv[0] == "jarvis"
     args = _run_fake_jarvis(tmp_path, argv)
 
     assert args == [

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isEmbedOnlyModel } from './model-capabilities';
+import { isEmbedOnlyModel, isRemoteModelOwner } from './model-capabilities';
 
 describe('isEmbedOnlyModel', () => {
   it.each([
@@ -15,5 +15,15 @@ describe('isEmbedOnlyModel', () => {
 
   it.each(['qwen3.5:4b', 'codegemma:7b'])('keeps %s available for chat', (modelId) => {
     expect(isEmbedOnlyModel(modelId)).toBe(false);
+  });
+});
+
+describe('isRemoteModelOwner', () => {
+  it.each(['cloud', 'litellm', 'nim'])('treats %s models as remote', (owner) => {
+    expect(isRemoteModelOwner(owner)).toBe(true);
+  });
+
+  it.each(['openjarvis', undefined])('treats %s models as local', (owner) => {
+    expect(isRemoteModelOwner(owner)).toBe(false);
   });
 });
