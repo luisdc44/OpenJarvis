@@ -291,7 +291,14 @@ class JarvisSystem:
                 except Exception:
                     logger.exception("Channel send error")
 
-        channel_bridge.on_message(_on_channel_message)
+        def _on_unverified_message(cm) -> None:
+            # Whoever writes on a channel is not authenticated as the owner.
+            from openjarvis.prompt.persona import unverified_caller
+
+            with unverified_caller():
+                _on_channel_message(cm)
+
+        channel_bridge.on_message(_on_unverified_message)
 
     def _close_mcp_clients(self) -> None:
         """Close all persistent MCP client connections."""

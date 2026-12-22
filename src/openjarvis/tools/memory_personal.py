@@ -144,6 +144,15 @@ class MemoryPersonalTool(BaseTool):
                             "identify it."
                         ),
                     },
+                    "context": {
+                        "type": "string",
+                        "enum": ["personal", "business"],
+                        "description": (
+                            "save and update: whether the fact is about the user's "
+                            "private life or their work and companies. search and "
+                            "list: return only that context."
+                        ),
+                    },
                 },
                 "required": ["action"],
             },
@@ -201,7 +210,10 @@ class MemoryPersonalTool(BaseTool):
         action = str(params.get("action") or "").strip().lower()
         try:
             content = self._run(
-                action, str(params.get("text") or ""), str(params.get("target") or "")
+                action,
+                str(params.get("text") or ""),
+                str(params.get("target") or ""),
+                str(params.get("context") or "").strip().lower(),
             )
         except PersonalMemoryError as exc:
             return self._failure(str(exc))
@@ -218,27 +230,28 @@ class MemoryPersonalTool(BaseTool):
             success=False,
         )
 
-    def _run(self, action: str, text: str, target: str) -> str:
+    def _run(self, action: str, text: str, target: str, context: str) -> str:
         if self._store is None or not self._owner:
             raise PersonalMemoryError(
                 "Personal memory is not available in this context."
             )
         store, owner = self._store, self._owner
         if action == "list" or (action == "search" and not text.strip()):
-            return self._format(store.list(owner))
+            return self._format(store.list(owner), context)
         if action == "search":
             # Fall back to everything: the words may differ ("name" / "called").
-            return self._format(store.search(owner, text) or store.list(owner))
+            found = store.search(owner, text) or store.list(owner)
+            return self._format(found, context)
         if action not in ("save", "update", "delete", "delete_all"):
             raise PersonalMemoryError(f"Unknown action {action!r}.")
 
         self._require_request(action)
         if action == "save":
-            memory = store.save(owner, text)
-            result = f"Saved and verified: [{memory.id}] {memory.text}"
+            memory = store.save(owner, text, context)
+            result = f"Saved and verified: [{memory.id}] {memory.describe()}"
         elif action == "update":
-            memory = store.update(owner, target, text)
-            result = f"Updated and verified: [{memory.id}] {memory.text}"
+            memory = store.update(owner, target, text, context)
+            result = f"Updated and verified: [{memory.id}] {memory.describe()}"
         elif action == "delete":
             memory = store.delete(owner, target)
             result = f"Deleted: [{memory.id}] {memory.text}"
@@ -248,10 +261,13 @@ class MemoryPersonalTool(BaseTool):
         return result
 
     @staticmethod
-    def _format(memories: list) -> str:
+    def _format(memories: list, context: str = "") -> str:
+        if context:
+            # Memories without a context could belong to either.
+            memories = [m for m in memories if m.context in ("", context)]
         if not memories:
             return "No memories are stored for this user."
-        return "\n".join(f"[{memory.id}] {memory.text}" for memory in memories)
+        return "\n".join(f"[{memory.id}] {memory.describe()}" for memory in memories)
 
     # -- honesty check ------------------------------------------------------------
 

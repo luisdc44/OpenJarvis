@@ -38,6 +38,7 @@ class SystemPromptBuilder:
         self._agent_template = agent_template
         _mf = memory_files_config or MemoryFilesConfig()
         self._mf_config = self._resolve_persona(_mf)
+        self._persona_disabled = _mf.persona_name == "none"
         self._sp_config = system_prompt_config or SystemPromptConfig()
         self._skill_index = skill_index or []
         self._session_context = session_context
@@ -54,15 +55,41 @@ class SystemPromptBuilder:
     def build(self) -> str:
         if self._frozen_prefix is None:
             self._frozen_prefix = self._build_frozen_prefix()
-        parts = [self._frozen_prefix]
+        # The profile depends on who is asking, so it cannot be frozen. Without it
+        # the prompt is exactly the prefix below.
+        profile = self.profile_section()
+        parts = ["\n\n".join(part for part in (profile, self._frozen_prefix) if part)]
         time_section = self.current_time_section()
         if time_section:
-            parts.append(f"\n\n{time_section}" if self._frozen_prefix else time_section)
+            parts.append(f"\n\n{time_section}" if parts[0] else time_section)
         if self._session_context:
             parts.append(f"\n\n## Session Context\n\n{self._session_context}")
         if self._previous_state:
             parts.append(f"\n\n## Previous State\n\n{self._previous_state}")
         return "".join(parts)
+
+    def profile_section(self) -> str:
+        """The active persona profile, or "" (see ``openjarvis.prompt.persona``)."""
+        if self._persona_disabled:
+            return ""
+        from openjarvis.prompt.persona import persona_section
+
+        return persona_section()
+
+    def _template(self) -> str:
+        """The agent template, unless an active profile replaces it.
+
+        The stock template only says "you are OpenJarvis", which contradicts the
+        profile. A template that someone wrote is kept.
+        """
+        if self._agent_template and not self._persona_disabled:
+            from openjarvis.core.config import AgentConfig
+            from openjarvis.prompt.persona import persona_requested
+
+            stock = AgentConfig().default_system_prompt
+            if persona_requested() and self._agent_template == stock:
+                return ""
+        return self._agent_template
 
     def current_time_section(self) -> str:
         """The user's time zone and local time, or "" when turned off.
@@ -73,11 +100,28 @@ class SystemPromptBuilder:
             return ""
         from openjarvis.prompt.time_context import current_time_section
 
-        return current_time_section(self._sp_config.timezone)
+        configured = self._sp_config.timezone
+        if not configured and not self._persona_disabled:
+            from openjarvis.prompt.persona import active_persona
+
+            persona = active_persona()
+            configured = persona.timezone if persona else ""
+        return current_time_section(configured)
 
     def sections(self) -> list[PromptSection]:
         """Return prompt sections with lightweight cache/debug metadata."""
         sections = [*self._get_frozen_sections()]
+        profile = self.profile_section()
+        if profile:
+            sections.insert(
+                0,
+                PromptSection(
+                    name="profile",
+                    content=profile,
+                    source="OPENJARVIS_PERSONA",
+                    cache_segment="dynamic_suffix",
+                ),
+            )
         time_section = self.current_time_section()
         if time_section:
             sections.append(
@@ -144,7 +188,8 @@ class SystemPromptBuilder:
         replace their specialized instructions (#376). Returns "" when no
         persona files are present.
         """
-        return "\n\n".join(self._persona_sections())
+        sections = [self.profile_section(), *self._persona_sections()]
+        return "\n\n".join(section for section in sections if section)
 
     def _build_frozen_prefix(self) -> str:
         return "\n\n".join(section.content for section in self._get_frozen_sections())
@@ -162,11 +207,12 @@ class SystemPromptBuilder:
                     cache_segment="frozen_prefix",
                 )
             )
-        if self._agent_template:
+        template = self._template()
+        if template:
             sections.append(
                 PromptSection(
                     name="agent_template",
-                    content=self._agent_template,
+                    content=template,
                     source="agent_template",
                     cache_segment="frozen_prefix",
                 )

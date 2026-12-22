@@ -256,6 +256,18 @@ def serve(
 
     config = load_config()
 
+    # The server also answers integrations and messaging channels. Only requests
+    # authenticated as the owner get the owner's private details.
+    from openjarvis.prompt.persona import active_persona, require_owner_verification
+
+    require_owner_verification()
+    persona = active_persona()
+    if persona is not None:
+        console.print(
+            f"  Persona:   [cyan]{persona.label}[/cyan] (sensitive tools need "
+            "authorization)"
+        )
+
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host
     bind_port = port if port is not None else config.server.port

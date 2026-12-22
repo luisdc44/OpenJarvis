@@ -144,3 +144,17 @@ def test_supports_only_durable_sqlite(backend):
     assert PersonalMemoryStore.supports(backend)
     assert not PersonalMemoryStore.supports(SQLiteMemory(":memory:"))
     assert not PersonalMemoryStore.supports(None)
+
+
+def test_context_is_kept_and_old_memories_have_none(tmp_path):
+    store = PersonalMemoryStore(SQLiteMemory(tmp_path / "memory.db"))
+    plain = store.save("ada", "Me gusta el café")
+    work = store.save("ada", "La junta es el lunes", "business")
+    assert (plain.context, plain.describe()) == ("", "Me gusta el café")
+    assert work.describe() == "(business) La junta es el lunes"
+    assert store.update("ada", work.id, "La junta es el martes").context == "business"
+    # Saying it again with a context classifies it instead of duplicating it.
+    assert store.save("ada", "Me gusta el café", "personal").id == plain.id
+    assert [m.context for m in store.list("ada")] == ["personal", "business"]
+    with pytest.raises(PersonalMemoryError):
+        store.save("ada", "Otra cosa", "secret")

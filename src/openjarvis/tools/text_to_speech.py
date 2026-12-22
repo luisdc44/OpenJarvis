@@ -115,7 +115,9 @@ class TextToSpeechTool(BaseTool):
             synth_kwargs["voice_id"] = voice_id
         if speed is not None:
             synth_kwargs["speed"] = speed
-        result = backend.synthesize(text, **synth_kwargs)
+        from openjarvis.prompt.persona import spoken_text
+
+        result = backend.synthesize(spoken_text(text), **synth_kwargs)
 
         # Save to file
         if output_dir:

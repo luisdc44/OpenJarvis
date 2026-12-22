@@ -172,8 +172,11 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     config = getattr(request.app.state, "config", None)
     memory_backend = getattr(request.app.state, "memory_backend", None)
     from openjarvis.memory.personal import personal_memory_owner
+    from openjarvis.prompt.persona import set_owner_verified
 
     memory_owner = personal_memory_owner(request)
+    # The prompt names the owner only to the owner.
+    set_owner_verified(bool(memory_owner))
     # An external integration (no owner) neither reads the owner's stored
     # context nor feeds the automatic fact extraction.
     if (
@@ -443,6 +446,37 @@ def _bind_personal_memory(agent, req: ChatCompletionRequest, owner: str):
     )
     executor.swap_tool(bound)
     return bound, lambda: executor.swap_tool(unbound)
+
+
+def _bind_authorization(agent, req: ChatCompletionRequest, owner: str):
+    """Let the owner authorize sensitive tools during this request.
+
+    Returns ``(session, restore)``. The session is ``None`` when authorization
+    is not enforced or the caller is not the owner; then nothing sensitive runs.
+    The caller holds the agent's lock until it calls *restore*.
+    """
+    from openjarvis.security.authorization import (
+        AuthorizationSession,
+        authorization_enforced,
+    )
+    from openjarvis.tools._stubs import ToolExecutor
+
+    executor = getattr(agent, "_executor", None)
+    if (
+        not owner
+        or not authorization_enforced()
+        or not isinstance(executor, ToolExecutor)
+    ):
+        return None, lambda: None
+    last = req.messages[-1] if req.messages else None
+    text = (last.content or "") if last is not None and last.role == "user" else ""
+    session = AuthorizationSession(owner, text)
+    executor.authorization = session
+
+    def restore() -> None:
+        executor.authorization = None
+
+    return session, restore
 
 
 def _response_content(response) -> str:
@@ -801,6 +835,9 @@ def _handle_agent(
         if model:
             agent._model = model
         memory_tool, unbind_memory = _bind_personal_memory(agent, req, memory_owner)
+        authorization, unbind_authorization = _bind_authorization(
+            agent, req, memory_owner
+        )
         try:
             if trace_store is not None:
                 from openjarvis.traces.collector import TraceCollector
@@ -812,11 +849,16 @@ def _handle_agent(
         finally:
             agent._model = original_model
             unbind_memory()
+            unbind_authorization()
 
     if memory_tool is not None:
         correction = memory_tool.correction_for(result.content or "")
         if correction:
             result.content = f"{result.content}\n\n{correction}"
+    if authorization is not None:
+        notice = authorization.notice()
+        if notice:
+            result.content = f"{result.content or ''}\n\n{notice}".strip()
 
     usage = UsageInfo(
         prompt_tokens=result.metadata.get("prompt_tokens", 0),
