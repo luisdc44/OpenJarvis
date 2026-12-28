@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 import uuid
 import weakref
@@ -294,6 +295,16 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 "Complexity analysis failed",
                 exc_info=True,
             )
+
+    from openjarvis.engine.adaptive import choose_model
+
+    model = choose_model(
+        model,
+        query_text_for_complexity,
+        complexity_info.tier if complexity_info else "",
+        enabled=os.getenv("OPENJARVIS_ADAPTIVE_MODELS") == "1",
+        owner_agent=bool(memory_owner and use_server_agent),
+    )
 
     if request_body.stream:
         # When the client passes `tools`, stream the model's raw
@@ -984,6 +995,14 @@ async def _handle_agent_stream(
         )
         finish_data = _json.loads(finish_chunk.model_dump_json())
         finish_data["usage"] = response.usage.model_dump()
+        from openjarvis.engine.adaptive import RATES
+
+        if model in RATES:
+            rate_in, rate_out = RATES[model]
+            finish_data["usage"]["estimated_text_usd"] = (
+                response.usage.prompt_tokens * rate_in
+                + response.usage.completion_tokens * rate_out
+            ) / 1_000_000
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
         # ``_handle_agent`` already decided whether THIS run produced audio.

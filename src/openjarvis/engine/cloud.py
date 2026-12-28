@@ -23,11 +23,13 @@ from openjarvis.engine._base import (
     messages_to_dicts,
 )
 from openjarvis.engine._stubs import StreamChunk
+from openjarvis.engine.adaptive import RATES, SOL, prepare_luna, sol_turn
 
 logger = logging.getLogger(__name__)
 
 # Pricing per million tokens (input, output)
 PRICING: Dict[str, tuple[float, float]] = {
+    **RATES,
     "gpt-4o": (2.50, 10.00),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-5": (10.00, 30.00),
@@ -262,6 +264,7 @@ def _chat_completion_with_temperature_retry(
     create_kwargs: Dict[str, Any],
 ) -> Any:
     """Invoke client.chat.completions.create, retrying without temperature on 400."""
+    prepare_luna(create_kwargs)
     try:
         return client.chat.completions.create(**create_kwargs)
     except Exception as exc:
@@ -680,6 +683,14 @@ class CloudEngine(InferenceEngine):
                 "OpenAI client not available — set "
                 "OPENAI_API_KEY and install "
                 "openjarvis[inference-cloud]"
+            )
+        if model == SOL and "_sol_replay" in kwargs:
+            return sol_turn(
+                self._openai_client,
+                messages_to_dicts(messages),
+                max_tokens,
+                kwargs.get("tools") or [],
+                kwargs["_sol_replay"],
             )
         # Extract response_format before spreading kwargs into create_kwargs
         response_format = kwargs.pop("response_format", None)
