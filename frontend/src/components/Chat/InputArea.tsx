@@ -13,6 +13,8 @@ import {
   engineFromCompletionChunk,
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
+import { microsoftCommand } from '../../lib/microsoft';
+import { MicrosoftBriefing, useMicrosoftBriefing } from './MicrosoftBriefing';
 import { MicButton } from './MicButton';
 import { useConversation } from '../../hooks/useConversation';
 import { useSpeech } from '../../hooks/useSpeech';
@@ -91,6 +93,7 @@ export function InputArea() {
 
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
+  const { briefing, clear: clearBriefing, show: showBriefing } = useMicrosoftBriefing(activeId, selectedModel);
   const streamState = useAppStore((s) => s.streamState);
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
@@ -178,6 +181,15 @@ export function InputArea() {
   const sendMessage = useCallback(async (spoken?: string, signal?: AbortSignal) => {
     const content = (spoken ?? input).trim();
     if (!content || streamState.isStreaming) return;
+    // Private previews never enter the persisted transcript, research or model context.
+    const command = microsoftCommand(content);
+    if (command) {
+      if (!signal) setInput('');
+      const summary = await showBriefing(command, signal);
+      if (signal && !signal.aborted && summary) return { id: generateId(), content: summary };
+      return;
+    }
+    clearBriefing();
     const voice = replyVoiceCommand(content);
     if (voice) {
       const tts = useTtsStore.getState();
@@ -566,6 +578,8 @@ export function InputArea() {
     }
   }, [
     input,
+    clearBriefing,
+    showBriefing,
     activeId,
     selectedModel,
     streamState.isStreaming,
@@ -591,6 +605,7 @@ export function InputArea() {
 
   return (
     <div className="px-4 pb-4 pt-2" style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}>
+      {briefing && <MicrosoftBriefing data={briefing} close={clearBriefing} />}
       <div className="mb-2 flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <button

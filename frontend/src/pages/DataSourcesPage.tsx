@@ -1,3 +1,4 @@
+import { MicrosoftAccounts } from './MicrosoftAccounts';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
 import { useAppStore } from '../lib/store';
@@ -2381,7 +2382,7 @@ export function DataSourcesPage() {
       </div>
 
       <div>
-        {activeTab === 'sources' && <DataSourcesSection />}
+        {activeTab === 'sources' && <><MicrosoftAccounts /><DataSourcesSection /></>}
         {activeTab === 'messaging' && (
           firstAgent ? (
             <MessagingSection agentId={firstAgent.id} />

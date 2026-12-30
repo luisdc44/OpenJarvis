@@ -54,6 +54,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # preflight is identified by both headers required by the CORS protocol.
         if self._is_cors_preflight(request):
             return await call_next(request)
+        # Only the explicit Microsoft form_post receives a provider response.
+        # Its handler validates one-time state, browser binding and PKCE.
+        if (
+            request.method == "POST"
+            and request.url.path == "/v1/connectors/microsoft/oauth/callback"
+            and getattr(request.app.state, "microsoft_callback", None)
+            == request.url.path
+        ):
+            return await call_next(request)
         if self._api_key and self._requires_auth(request.url.path):
             auth = request.headers.get("Authorization", "")
             if not auth:
@@ -83,6 +92,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     {"detail": "Invalid API key"},
                     status_code=401,
                 )
+            request.state.authenticated_ms_owner = True
             set_owner_verified(True)
         return await call_next(request)
 
