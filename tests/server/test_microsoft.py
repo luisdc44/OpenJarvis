@@ -4,13 +4,18 @@ import base64
 import hashlib
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import jwt
+from cryptography import x509
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -37,6 +42,7 @@ class MicrosoftTest(unittest.TestCase):
                 "OPENJARVIS_MICROSOFT_ORIGIN": ORIGIN,
                 "OPENJARVIS_MICROSOFT_CLIENT_ID": "client-id",
                 "OPENJARVIS_MICROSOFT_CLIENT_SECRET": "synthetic",
+                "OPENJARVIS_MICROSOFT_PEM_FILE": "",
                 "OPENJARVIS_MICROSOFT_CACHE_KEY": Fernet.generate_key().decode(),
                 "OPENJARVIS_HOME": tmp.name,
             },
@@ -154,6 +160,89 @@ class MicrosoftTest(unittest.TestCase):
         self.assertNotIn("refresh", response.text)
         rows = self.client.get(ACCOUNTS, headers=OWNER).json()
         return next(a["id"] for a in rows if a["label"] == account + "@example.org")
+
+    def pem(self, *, expired=False, mismatch=False):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        now = datetime.now(timezone.utc)
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Test")])
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=2))
+            .not_valid_after(now + timedelta(days=-1 if expired else 1))
+            .sign(key, hashes.SHA256())
+        )
+        if mismatch:
+            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        path = Path(os.environ["OPENJARVIS_HOME"]) / "test.pem"
+        path.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+            + cert.public_bytes(serialization.Encoding.PEM)
+        )
+        os.environ["OPENJARVIS_MICROSOFT_PEM_FILE"] = str(path)
+        os.environ.pop("OPENJARVIS_MICROSOFT_CLIENT_SECRET", None)
+        return cert
+
+    def test_certificate_exchange_and_refresh(self):
+        cert = self.pem()
+        self.client = self.server()
+        account = self.connect()
+        r = self.client.get(f"{ACCOUNTS}/{account}/mail", headers=OWNER)
+        self.assertEqual(r.status_code, 200)
+        assertions = []
+        for request in self.calls:
+            if request.method != "POST":
+                continue
+            form = parse_qs(request.content.decode())
+            self.assertNotIn("client_secret", form)
+            self.assertNotIn("PRIVATE KEY", str(form))
+            self.assertEqual(
+                form["client_assertion_type"],
+                ["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"],
+            )
+            token = form["client_assertion"][0]
+            thumb = base64.urlsafe_b64encode(cert.fingerprint(hashes.SHA256()))
+            self.assertEqual(
+                jwt.get_unverified_header(token)["x5t#S256"], thumb.decode().rstrip("=")
+            )
+            claims = jwt.decode(
+                token,
+                cert.public_key(),
+                algorithms=["PS256"],
+                issuer="client-id",
+                audience=ms.LOGIN + "/token",
+            )
+            self.assertEqual(claims["sub"], "client-id")
+            self.assertLessEqual(claims["exp"] - claims["nbf"], 300)
+            assertions.append(claims["jti"])
+        self.assertEqual(len(set(assertions)), 2)
+
+    def test_invalid_certificates_and_ambiguous_configuration(self):
+        for args in ({"expired": True}, {"mismatch": True}):
+            self.pem(**args)
+            with self.assertRaises(ValueError):
+                self.server()
+        self.pem()
+        os.environ["OPENJARVIS_MICROSOFT_CLIENT_SECRET"] = "ambiguous"
+        with self.assertRaises(ValueError):
+            self.server()
+        del os.environ["OPENJARVIS_MICROSOFT_CLIENT_SECRET"]
+        path = Path(os.environ["OPENJARVIS_MICROSOFT_PEM_FILE"])
+        path.write_text("SENSITIVE")
+        with self.assertRaises(ValueError) as error:
+            self.server()
+        self.assertNotIn("SENSITIVE", str(error.exception))
+        path.unlink()
+        with self.assertRaises(ValueError):
+            self.server()
+        self.assertFalse(self.calls)
 
     def test_owner_only(self):
         for method, url in (

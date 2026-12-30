@@ -105,7 +105,7 @@ def _preview(section: str, item: dict) -> dict:
 class Microsoft:
     """Single-process store for the server's single owner, with many logins."""
 
-    def __init__(self, origin, client_id, secret, key, home):
+    def __init__(self, origin, client_id, secret, key, home, pem_file=""):
         from cryptography.fernet import Fernet
 
         parsed = urlsplit(origin)
@@ -114,13 +114,19 @@ class Microsoft:
             or not parsed.hostname
             or parsed.username is not None
             or origin != "https://" + parsed.netloc
-            or not all((client_id, secret, key, home))
+            or not all((client_id, key, home))
+            or bool(secret) == bool(pem_file)
         ):
             raise ValueError("Invalid Microsoft configuration")
         self.origin = origin
         self.redirect = origin + CALLBACK
         self.client_id = client_id
         self.secret = secret
+        self.certificate = None
+        if pem_file:
+            from openjarvis.server.microsoft_certificate import MicrosoftCertificate
+
+            self.certificate = MicrosoftCertificate(pem_file)
         self.box = Fernet(key)
         self.directory = Path(home) / "data" / "microsoft"
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -197,12 +203,18 @@ class Microsoft:
                 Path(tmp.name).unlink(missing_ok=True)
 
     def token(self, client, **grant):
+        endpoint = LOGIN + "/token"
+        credentials = (
+            self.certificate.credentials(self.client_id, endpoint)
+            if self.certificate
+            else {"client_secret": self.secret}
+        )
         data = _json(
             client.post(
-                LOGIN + "/token",
+                endpoint,
                 data={
                     "client_id": self.client_id,
-                    "client_secret": self.secret,
+                    **credentials,
                     "scope": SCOPES,
                     **grant,
                 },
@@ -390,6 +402,7 @@ def install_microsoft(app, api_key):
         os.getenv("OPENJARVIS_MICROSOFT_CLIENT_SECRET", ""),
         os.getenv("OPENJARVIS_MICROSOFT_CACHE_KEY", ""),
         os.getenv("OPENJARVIS_HOME", ""),
+        os.getenv("OPENJARVIS_MICROSOFT_PEM_FILE", ""),
     )
     app.include_router(create_microsoft_router(ms))
     app.state.microsoft_callback = CALLBACK
