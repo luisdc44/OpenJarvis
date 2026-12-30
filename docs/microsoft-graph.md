@@ -8,9 +8,36 @@ calendario principal en los próximos siete días o hasta veinte elementos de la
 raíz de OneDrive. Las horas se presentan en la zona del navegador.
 
 Estas vistas no descargan cuerpos, archivos ni adjuntos. No se sincronizan con la
-memoria, el chat ni los modelos. No hay herramientas para agentes, envíos,
+memoria, el historial ni los modelos de chat. No hay herramientas para agentes, envíos,
 ediciones ni acceso específico a buzones compartidos. El conector anterior de
 Outlook por IMAP es independiente.
+
+## Consultas desde el chat web
+
+Escribe un comando en el chat o usa una de estas frases en conversación continua.
+Abre cada cuenta para ver el detalle de la consulta.
+
+| Comando | Ejemplo por voz |
+|---|---|
+| `/microsoft` | Jarvis, dame mi resumen de Microsoft. |
+| `/microsoft correo` | Jarvis, revisa mis correos de Outlook. |
+| `/microsoft agenda` | Jarvis, consulta mi agenda de Microsoft. |
+| `/microsoft archivos` | Jarvis, lista mis archivos de OneDrive. |
+
+El resumen reúne correo y agenda. Las consultas cubren todas las cuentas
+vinculadas y respetan los límites de cada vista por cuenta. El número de correos
+sin leer corresponde solo a los mensajes revisados. Una cita compartida entre
+dos calendarios puede contarse dos veces. Para consultar una sola cuenta, abre
+**Data Sources**. Un fallo se indica como dato no disponible.
+
+El navegador reconoce comandos completos. Usa los comandos escritos para
+evitar ambigüedad. Otras frases se procesan como chat normal y el modelo no
+puede consultar estas vistas ni responder preguntas sobre el resultado anterior.
+La vista se borra al cerrarla, ocultar la pestaña, cambiar de conversación o
+enviar el siguiente mensaje. En conversación continua, el servicio de
+transcripción recibe tu audio como de costumbre. El sintetizador recibe solo
+cantidades y avisos fijos. Los asuntos, remitentes, nombres de archivo y
+etiquetas de las cuentas se muestran en pantalla y quedan fuera de la síntesis.
 
 ## Configuración del servidor
 

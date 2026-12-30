@@ -1,4 +1,4 @@
-"""Owner-only Microsoft Graph previews. Nothing is indexed or sent to chat."""
+"""Owner-only Microsoft Graph previews, separate from model context."""
 
 from __future__ import annotations
 
@@ -263,7 +263,10 @@ class Microsoft:
             return {"removed": True}
 
     def read(self, key, section):
-        path, params = _query(section)
+        # Validate the entire request before accessing credentials. A briefing
+        # needs only one token rotation and one identity check per account.
+        sections = ("mail", "calendar") if section == "summary" else (section,)
+        queries = {name: _query(name) for name in sections}
         with httpx.Client(timeout=15, follow_redirects=False) as client:
             with self.lock:
                 items = self.load()
@@ -280,14 +283,29 @@ class Microsoft:
                 if data.get("refresh_token"):
                     row["refresh"] = data["refresh_token"]
                     self.save(items)
-            result = _json(
-                client.get(
-                    GRAPH + path,
-                    params=params,
-                    headers={"Authorization": "Bearer " + access},
+
+            def preview(name):
+                path, params = queries[name]
+                result = _json(
+                    client.get(
+                        GRAPH + path,
+                        params=params,
+                        headers={"Authorization": "Bearer " + access},
+                    )
                 )
-            )
-            return [_preview(section, item) for item in result["value"]]
+                return [_preview(name, item) for item in result["value"]]
+
+            if section != "summary":
+                return preview(section)
+            result = dict.fromkeys(sections)
+            for name in sections:
+                try:
+                    result[name] = _guard(preview, name)
+                except HTTPException as exc:
+                    # Missing services are not empty inboxes or calendars.
+                    if exc.status_code == 429:
+                        break
+            return result
 
 
 def _guard(action, *args):

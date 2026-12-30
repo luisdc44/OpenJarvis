@@ -48,6 +48,8 @@ class MicrosoftTest(unittest.TestCase):
         self.refreshes = []
         self.bad_identity = False
         self.fail = False
+        self.calendar_status = 200
+        self.mail_status = 200
         mock = patch.object(
             ms.httpx,
             "Client",
@@ -92,6 +94,10 @@ class MicrosoftTest(unittest.TestCase):
         account = req.headers["Authorization"].split("access-")[-1]
         if self.fail:
             return httpx.Response(403, json={"detail": "SENSITIVE"})
+        if req.url.path.endswith("/messages") and self.mail_status != 200:
+            return httpx.Response(self.mail_status, json={"error": "SENSITIVE"})
+        if req.url.path.endswith("/calendarView") and self.calendar_status != 200:
+            return httpx.Response(self.calendar_status, json={"error": "SENSITIVE"})
         if req.url.path == "/v1.0/me":
             return httpx.Response(
                 200,
@@ -154,6 +160,7 @@ class MicrosoftTest(unittest.TestCase):
             ("POST", START),
             ("GET", ACCOUNTS),
             ("GET", ACCOUNTS + "/id/mail"),
+            ("GET", ACCOUNTS + "/id/summary"),
             ("DELETE", ACCOUNTS + "/id"),
             ("GET", ms.CALLBACK),
             ("POST", "/v1/connectors/google/oauth/callback"),
@@ -223,6 +230,38 @@ class MicrosoftTest(unittest.TestCase):
         self.assertEqual(other.delete(path, headers=OWNER).status_code, 200)
         self.assertEqual(other.get(path + "/mail", headers=OWNER).status_code, 404)
         self.assertEqual(len(other.get(ACCOUNTS, headers=OWNER).json()), 3)
+
+    def test_briefing_reuses_identity_and_excludes_files(self):
+        path = ACCOUNTS + "/" + self.connect() + "/summary"
+        self.calls.clear()
+        r = self.client.get(path, headers=OWNER)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        self.assertEqual(len(self.refreshes), 1)
+        self.assertEqual(len(self.calls), 4)
+        self.assertTrue(r.json()["mail"][0]["unread"])
+        self.assertEqual(r.json()["calendar"][0]["date"], "2026-12-30T18:00:00Z")
+        self.assertNotIn("SENSITIVE", r.text)
+        self.assertNotIn("files", r.json())
+        self.bad_identity = True
+        self.assertEqual(self.client.get(path, headers=OWNER).status_code, 403)
+        self.assertEqual(self.calls[-1].url.path, "/v1.0/me")
+
+    def test_partial_briefing_does_not_report_empty_calendar(self):
+        path = ACCOUNTS + "/" + self.connect() + "/summary"
+        self.calendar_status = 403
+        r = self.client.get(path, headers=OWNER)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["mail"][0]["title"], "one")
+        self.assertIsNone(r.json()["calendar"])
+        self.assertNotIn("SENSITIVE", r.text)
+
+    def test_briefing_respects_throttling(self):
+        path = ACCOUNTS + "/" + self.connect() + "/summary"
+        self.mail_status = 429
+        r = self.client.get(path, headers=OWNER)
+        self.assertEqual(r.json(), {"mail": None, "calendar": None})
+        self.assertTrue(self.calls[-1].url.path.endswith("/messages"))
 
     def test_mismatch_and_no_arbitrary_endpoints(self):
         path = ACCOUNTS + "/" + self.connect()

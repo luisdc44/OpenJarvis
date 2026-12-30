@@ -1,32 +1,8 @@
 import { useEffect, useState } from 'react';
-import { apiFetch, getBase } from '../lib/api';
+import { call, localTime, views, type Account, type Item, type View } from '../lib/microsoft';
 
-type Account = { id: string; label: string };
-type Item = { title: string; date?: string; detail?: string; unread?: boolean };
-const views = {
-  mail: 'Bandeja de entrada · últimos 10',
-  calendar: 'Agenda · próximos 7 días, hasta 10 citas',
-  files: 'OneDrive · hasta 20 elementos de la carpeta principal',
-};
-type View = keyof typeof views;
-const base = '/v1/connectors/microsoft';
 const button = 'rounded-lg border px-3 py-2 text-sm cursor-pointer disabled:opacity-50';
 const style = { borderColor: 'var(--color-border)' };
-
-async function call(path: string, method = 'GET', signal?: AbortSignal) {
-  const response = await apiFetch(base + path, { method, signal, cache: 'no-store' });
-  if (!response.ok) {
-    if (response.status === 403) throw new Error('Revisa el acceso y vuelve a conectar la cuenta.');
-    if (response.status === 429) throw new Error('Espera un momento antes de volver a consultar.');
-    throw new Error('No se pudo consultar Microsoft. Verifica la conexión.');
-  }
-  return response.json();
-}
-
-function localTime(value?: string) {
-  if (!value || !Number.isFinite(Date.parse(value))) return '';
-  return new Date(value).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
-}
 
 export function MicrosoftAccounts() {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
@@ -35,8 +11,6 @@ export function MicrosoftAccounts() {
   const [preview, setPreview] = useState<{ id: string; view: View; rows: Item[] } | null>(null);
 
   useEffect(() => {
-    // The authorization binding is an HTTP-only cookie on the web app origin.
-    if (new URL(getBase() || '/', window.location.href).origin !== window.location.origin) return;
     const controller = new AbortController();
     const result = new URLSearchParams(window.location.search).get('microsoft');
     call('/accounts', 'GET', controller.signal).then(rows => {
@@ -94,7 +68,7 @@ export function MicrosoftAccounts() {
           onClick={connect} disabled={busy}>Conectar cuenta</button>
       </div>
       <p className="my-2 text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        Autoriza cada cuenta por separado. Las vistas previas se consultan al momento y quedan fuera del chat.
+        Autoriza cada cuenta por separado. En el chat escribe /microsoft para ver correo y agenda sin guardar los resultados en el historial. En conversación continua se leen solo cantidades.
       </p>
       <p role="status" className="text-sm">{busy ? 'Consultando…' : notice}</p>
       {accounts.map(account => (
